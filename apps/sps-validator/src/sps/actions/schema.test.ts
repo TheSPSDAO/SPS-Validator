@@ -38,6 +38,19 @@ describe('schema validation', () => {
             [1e-7, false],
         ])('accepts quantity %s: %s', (qty, valid) => {
             expect(Result.isOk(token_transfer.validate({ token: 'SPS', to: 'alice', qty }))).toBe(valid);
+            const multi = {
+                multi: [
+                    {
+                        token: 'SPS',
+                        to: [
+                            { name: 'bob', qty: 0.001 },
+                            { name: 'alice', qty },
+                        ],
+                    },
+                ],
+            };
+            expect(Result.isOk(token_transfer_multi.validate(multi))).toBe(valid);
+            expect(Result.isOk(stake_tokens.validate({ token: 'SPS', qty }))).toBe(valid);
         });
     });
 
@@ -46,22 +59,7 @@ describe('schema validation', () => {
         const transitions = { isTransitioned: (_name: string, blockNum: number) => blockNum >= activation };
 
         it.each([
-            [stake_tokens, { token: 'SPS', qty: 1.2345 }],
             [stake_tokens_multi, { token: 'SPS', multi: [{ from: '$SOURCE', qty: 0.0005 }] }],
-            [
-                token_transfer_multi,
-                {
-                    multi: [
-                        {
-                            token: 'SPS',
-                            to: [
-                                { name: 'alice', qty: 0.001 },
-                                { name: 'bob', qty: 0.0005 },
-                            ],
-                        },
-                    ],
-                },
-            ],
             [undelegate_tokens_multi, { token: 'SPSP', data: [{ from: 'alice', qty: 0.0005 }] }],
             [
                 mint_tokens,
@@ -86,7 +84,7 @@ describe('schema validation', () => {
         });
 
         it.each([
-            [stake_tokens, { token: 'SPS', qty: '1.001' }],
+            [stake_tokens_multi, { token: 'SPS', multi: [{ from: '$SOURCE', qty: '1.001' }] }],
             [mint_tokens, { mint: [{ entry: { token: 'SPS', transferable: true, delegation: { in_token: 'SPSI', out_token: 'SPSO' } } }] }],
             [create_promise, { type: 'delegation_offer', controllers: ['alice'], params: { qty: '1.001' } }],
             [fulfill_promise, { type: 'delegation', id: 'one' }],

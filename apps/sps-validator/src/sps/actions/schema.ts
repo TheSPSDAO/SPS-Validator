@@ -35,7 +35,9 @@ const burn = quantitySchema('burn', (qty) =>
     }),
 );
 
-const token_transfer_multi = quantitySchema('token_transfer_multi', (qty) =>
+// Precision is enforced at every block: sub-precision amounts round up for the recipient and mint tokens.
+const token_transfer_multi = new Schema.Schema(
+    'token_transfer_multi',
     object({
         type: string().strict().optional(),
         multi: array(
@@ -44,7 +46,7 @@ const token_transfer_multi = quantitySchema('token_transfer_multi', (qty) =>
                 to: array(
                     object({
                         name: Schema.hiveUsernameOrSystemAccount.required(),
-                        qty: qty.positive(),
+                        qty: preciseQty.positive(),
                         memo: string().strict().optional(),
                         type: string().strict().optional(),
                         key: tokenTransferKey,
@@ -92,12 +94,14 @@ const undelegate_tokens_multi = quantitySchema('undelegate_tokens_multi', (qty) 
     }),
 );
 
-const stake_tokens = quantitySchema('stake_tokens', (qty) =>
+// Precision is enforced at every block: sub-precision amounts round up the staked balance without debiting the staker.
+const stake_tokens = new Schema.Schema(
+    'stake_tokens',
     object({
         token: Schema.token,
         to_player: Schema.hiveUsernameOrSystemAccount,
         from_player: Schema.systemAccount.optional(),
-        qty: qty.positive(),
+        qty: preciseQty.positive(),
     }),
 );
 

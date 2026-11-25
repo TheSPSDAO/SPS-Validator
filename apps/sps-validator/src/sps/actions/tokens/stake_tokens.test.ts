@@ -68,6 +68,22 @@ test.dbOnly('Simple stake tokens.', async () => {
     expect(liquid_balance_after).toBe(100 - amount_to_stake);
 });
 
+test.dbOnly.each([false, true])('Subprecision stake_tokens does not mint staked tokens (after security transition: %s)', async (afterTransition) => {
+    const transition = container.resolve<TransitionCfg>(TransitionCfg).transition_points.validator_security_fixes;
+    const block_num = afterTransition ? transition : transition - 1;
+    const account = 'steemmonsters';
+    await fixture.testHelper.setStaked(account, 10);
+    await fixture.testHelper.setLiquidSPSBalance(account, 10);
+
+    await fixture.opsHelper.processOp('stake_tokens', account, { token: TOKENS.SPS, qty: 0.0005 }, { block_num });
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPSP))?.balance).toBe(10);
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPS))?.balance).toBe(10);
+
+    await fixture.opsHelper.processOp('stake_tokens', account, { token: TOKENS.SPS, qty: 0.001 }, { block_num });
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPSP))?.balance).toBe(10.001);
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPS))?.balance).toBe(9.999);
+});
+
 test.dbOnly('Oversized system account recipient is rejected without stopping the block', async () => {
     await fixture.testHelper.setLiquidSPSBalance('steemmonsters', 100);
     const recipient = '$' + 'A'.repeat(50);
