@@ -1,6 +1,7 @@
 import { AdminAction, AdminMembership, BalanceRepository, EventLog, MintManager, OperationData, Trx } from '@steem-monsters/splinterlands-validator';
 import { mint_tokens } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class MintTokensAction extends AdminAction<typeof mint_tokens.actionSchema> {
     private static readonly MINTING_ACCOUNT = '$MINTING_ACCOUNT';
@@ -12,8 +13,9 @@ export class MintTokensAction extends AdminAction<typeof mint_tokens.actionSchem
         private readonly mintManager: MintManager,
         private readonly balanceRepository: BalanceRepository,
         adminMembership: AdminMembership,
+        transitions: TransitionManager,
     ) {
-        super(adminMembership, mint_tokens, op, data, index);
+        super(adminMembership, mint_tokens.forOperation(op, transitions), op, data, index);
         this.#mintManager = mintManager;
     }
 
@@ -49,5 +51,5 @@ export class MintTokensAction extends AdminAction<typeof mint_tokens.actionSchem
     }
 }
 
-const Builder = MakeActionFactory(MintTokensAction, MintManager, BalanceRepository, AdminMembership);
+const Builder = MakeActionFactory(MintTokensAction, MintManager, BalanceRepository, AdminMembership, TransitionManager);
 export const Router = MakeRouter(mint_tokens.action_name, Builder);

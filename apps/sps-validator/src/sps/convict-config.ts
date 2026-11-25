@@ -4,14 +4,18 @@ import validators from 'convict-format-with-validator';
 import { DB_Connection, LogLevel } from '@steem-monsters/splinterlands-validator';
 import isURL from 'format-validator/lib/isURL';
 
+export function validateWebSocketUrl(value: string): void {
+    if (!isURL(value, { require_tld: false, require_protocol: true, protocols: ['ws', 'wss'] })) {
+        throw new Error('must be a WebSocket URL (ws or wss)');
+    }
+}
+
 convict.addFormat(validators.url);
 convict.addFormat({
     name: 'websocket_url',
     coerce: (v) => v.toString(),
     validate: function (x) {
-        if (!isURL(x, { require_tld: false, protocols: ['ws', 'wss', 'http', 'https'] })) {
-            throw new Error('must be a URL');
-        }
+        validateWebSocketUrl(x);
     },
 });
 
@@ -207,6 +211,7 @@ const schema = {
         env: 'VALIDATOR_KEY',
     },
     socket_url: {
+        doc: 'WebSocket endpoint (ws:// or wss://) for socket notifications',
         format: 'websocket_url',
         nullable: true,
         default: null as null | string,
@@ -587,6 +592,12 @@ const schema = {
             format: 'nat',
             default: 105920215,
             env: 'DELEGATION_OFFER_BLOCK_TRANSITION_POINT',
+        },
+        validator_security_fixes: {
+            doc: 'Coordinated activation block for validator security fixes',
+            format: 'nat',
+            default: 112700000,
+            env: 'VALIDATOR_SECURITY_FIXES_TRANSITION_POINT',
         },
     },
 };

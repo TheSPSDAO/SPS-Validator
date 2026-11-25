@@ -3,6 +3,7 @@ import { container } from '../../../__tests__/test-composition-root';
 import { Fixture } from '../../../__tests__/action-fixture';
 import { ConfigEntity } from '@steem-monsters/splinterlands-validator';
 import { TOKENS } from '../../features/tokens';
+import { TransitionCfg } from '../../features/transition';
 
 const fixture = container.resolve(Fixture);
 
@@ -65,6 +66,62 @@ test.dbOnly('Simple stake tokens.', async () => {
     const change_in_stake = staked_balance_after - staked_balance_before;
     expect(change_in_stake).toBe(amount_to_stake);
     expect(liquid_balance_after).toBe(100 - amount_to_stake);
+});
+
+test.dbOnly('Oversized system account recipient is rejected without stopping the block', async () => {
+    await fixture.testHelper.setLiquidSPSBalance('steemmonsters', 100);
+    const recipient = '$' + 'A'.repeat(50);
+    await expect(
+        fixture.opsHelper.processOp('stake_tokens', 'steemmonsters', {
+            token: TOKENS.SPS,
+            to_player: recipient,
+            qty: 1,
+        }),
+    ).resolves.toBeUndefined();
+    expect((await fixture.testHelper.getDummyToken('steemmonsters', TOKENS.SPS))?.balance).toBe(100);
+});
+
+test.dbOnly('Oversized system accounts in multi-staking are rejected without stopping the block', async () => {
+    const admin = 'someadmin';
+    const source = '$SOURCE';
+    const oversized = '$' + 'A'.repeat(50);
+    await fixture.testHelper.insertExistingAdmins([admin]);
+    await fixture.loader.load();
+    await fixture.testHelper.setLiquidSPSBalance(source, 100);
+
+    await fixture.opsHelper.processOp('stake_tokens_multi', admin, {
+        token: TOKENS.SPS,
+        to_player: oversized,
+        multi: [{ from: source, qty: 1 }],
+    });
+    await fixture.opsHelper.processOp('stake_tokens_multi', admin, {
+        token: TOKENS.SPS,
+        to_player: admin,
+        multi: [{ from: oversized, qty: 1 }],
+    });
+    expect((await fixture.testHelper.getDummyToken(source, TOKENS.SPS))?.balance).toBe(100);
+});
+
+test.dbOnly('System-funded staking requires active authority after the security transition', async () => {
+    const admin = 'someadmin';
+    const source = '$SOURCE';
+    const transition = container.resolve<TransitionCfg>(TransitionCfg).transition_points.validator_security_fixes;
+    await fixture.testHelper.insertExistingAdmins([admin]);
+    await fixture.loader.load();
+    await fixture.testHelper.setLiquidSPSBalance(source, 10);
+
+    const single = { token: TOKENS.SPS, from_player: source, to_player: admin, qty: 1 };
+    const multi = { token: TOKENS.SPS, to_player: admin, multi: [{ from: source, qty: 1 }] };
+    await fixture.opsHelper.processOp('stake_tokens', admin, single, { is_active: false, block_num: transition - 1 });
+    await fixture.opsHelper.processOp('stake_tokens_multi', admin, multi, { is_active: false, block_num: transition - 1 });
+    expect((await fixture.testHelper.getDummyToken(source, TOKENS.SPS))?.balance).toBe(8);
+
+    await fixture.opsHelper.processOp('stake_tokens', admin, single, { is_active: false, block_num: transition });
+    await fixture.opsHelper.processOp('stake_tokens_multi', admin, multi, { is_active: false, block_num: transition });
+    expect((await fixture.testHelper.getDummyToken(source, TOKENS.SPS))?.balance).toBe(8);
+    await fixture.opsHelper.processOp('stake_tokens', admin, single, { is_active: true, block_num: transition });
+    await fixture.opsHelper.processOp('stake_tokens_multi', admin, multi, { is_active: true, block_num: transition });
+    expect((await fixture.testHelper.getDummyToken(source, TOKENS.SPS))?.balance).toBe(6);
 });
 
 test.dbOnly('Simple stake tokens works even if to_player is not assigned.', async () => {

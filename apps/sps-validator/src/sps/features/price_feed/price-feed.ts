@@ -13,6 +13,7 @@ import {
 } from '@steem-monsters/splinterlands-validator';
 import { inject, injectable, singleton } from 'tsyringe';
 import { PriceFeedWatch } from '.';
+import { TransitionManager } from '../transition';
 
 @singleton()
 export class SpsPriceFeed extends RawPriceFeed {
@@ -20,8 +21,37 @@ export class SpsPriceFeed extends RawPriceFeed {
         @inject(PriceHistoryRepository) priceHistoryRepository: PriceHistoryRepository,
         @inject(PriceCalculator) calculator: PriceCalculator,
         @inject(BlockRepository) blockRepository: BlockRepository,
+        @inject(TransitionManager) transitionManager: TransitionManager,
+        @inject(ValidatorRepository) validatorRepository: ValidatorRepository,
+        @inject(ValidatorWatch) watcher: ValidatorWatch,
     ) {
-        super(priceHistoryRepository, calculator, blockRepository);
+        super(priceHistoryRepository, calculator, blockRepository, {
+            isActiveAt: async (block_time, trx, explicitBlockNum) => {
+                if (explicitBlockNum !== undefined) {
+                    return transitionManager.isTransitioned('validator_security_fixes', explicitBlockNum);
+                }
+
+                // The purchase block is not persisted yet. A later timestamp
+                // identifies it as the next block.
+                const latestBlockNum = await blockRepository.getLatestBlockNum(trx);
+                let purchaseBlockNum = await blockRepository.getLastBlockNumBefore(new Date(block_time.getTime() + 1), trx);
+                if (latestBlockNum !== null) {
+                    const latestBlock = await blockRepository.getByBlockNum(latestBlockNum, trx);
+                    if (latestBlock && block_time > latestBlock.block_time && purchaseBlockNum === latestBlockNum) {
+                        purchaseBlockNum = latestBlockNum + 1;
+                    }
+                }
+                return purchaseBlockNum !== null && transitionManager.isTransitioned('validator_security_fixes', purchaseBlockNum);
+            },
+            getTopValidators: async (trx) => {
+                const limit = watcher.validator?.num_top_validators;
+                if (!limit) {
+                    return new Set<string>();
+                }
+                const { validators } = await validatorRepository.getValidators({ limit, is_active: true }, trx);
+                return new Set(validators.map(({ account_name }) => account_name));
+            },
+        });
     }
 }
 

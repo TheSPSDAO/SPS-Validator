@@ -53,6 +53,26 @@ test.dbOnly('Simple token_transfer_multi.', async () => {
     expect([balance1?.balance, balance2?.balance]).toStrictEqual([90, 10]);
 });
 
+test.dbOnly('Multi-transfer precision is enforced only at and after the security transition', async () => {
+    const transition = transitionPoints.transition_points.validator_security_fixes;
+    await fixture.testHelper.setDummyToken('steemmonsters', 10);
+    await fixture.testHelper.setHiveAccount('steemmonsters2');
+    await fixture.testHelper.setDummyToken('steemmonsters2', 0);
+    const payload = { multi: [{ token: TOKENS.SPS, to: [{ name: 'steemmonsters2', qty: 0.0005 }] }] };
+
+    await fixture.opsHelper.processOp('token_transfer_multi', 'steemmonsters', payload, { block_num: transition - 1 });
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(0.001);
+    await fixture.opsHelper.processOp('token_transfer_multi', 'steemmonsters', payload, { block_num: transition });
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(0.001);
+    await fixture.opsHelper.processOp(
+        'token_transfer_multi',
+        'steemmonsters',
+        { multi: [{ token: TOKENS.SPS, to: [{ name: 'steemmonsters2', qty: 0.001 }] }] },
+        { block_num: transition },
+    );
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(0.002);
+});
+
 test.dbOnly('Multiple token_transfer_multi.', async () => {
     await fixture.testHelper.setDummyToken('steemmonsters', 100);
     await fixture.testHelper.setHiveAccount('steemmonsters2');

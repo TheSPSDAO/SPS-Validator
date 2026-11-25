@@ -1,4 +1,6 @@
 import { array, boolean, date, InferType, mixed, number, object, string } from 'yup';
+import BigNumber from 'bignumber.js';
+import type { IAction } from '../../actions/action';
 import { ActionIdentifier, ErrorType } from '../../entities/errors';
 import {
     BalanceGetter,
@@ -144,12 +146,13 @@ export type TypeItemNormal = { element: 'price' | 'discount' | 'bonus' | 'purcha
 export type TypeItemConverted = Omit<TypeItemNormal, 'element'> & { element: `${TypeItemNormal['element']}_converted`; paid_token: string; conversion_rate: number };
 export type TypeItem = TypeItemNormal | TypeItemConverted;
 export type SaleReport = EventLog<{ type_items: TypeItem[] }>;
+type SaleAction = ActionIdentifier & { op?: Pick<IAction['op'], 'block_num' | 'block_time'> };
 
 /***
  * ShopError - Either the game admin or the programmers made a mistake
  * SaleError - A sale was just not valid, or there were not enough funds. Should assume the sale did not go through
  *
- * Random notes: Discounts apply to an entry with USD currency, and nothing else.
+ * USD prices and prices marked discountable can use discounts.
  *
  * Known shortcoming, inherited from the existing SteemMonsters shop: Since sending out a sale order only refers to shop items via id, you can inadvertently buy something from an upcoming tranche for whatever prices they go, provided you have the funds.
  */
@@ -167,6 +170,7 @@ export class Shop<Cookie = void> {
         private readonly time: Time,
         private readonly balanceGetter: BalanceGetter<Cookie>,
         private readonly consumer: PriceConsumer<Cookie>,
+        private readonly useSecurePricing: (blockNum: number) => boolean = () => false,
     ) {}
 
     clear() {
@@ -288,20 +292,23 @@ export class Shop<Cookie = void> {
         }
     }
 
-    private async convertCurrency(token: string, amount: number, time: Date, cookie?: Cookie) {
+    private async getConversionPrice(token: string, time: Date, cookie?: Cookie, action?: { aid: ActionIdentifier; blockNum: number }) {
         let pricepoint: number | undefined;
         try {
-            pricepoint = await this.consumer.getPriceAtPoint(token, time, cookie);
+            pricepoint = action ? await this.consumer.getPriceAtPoint(token, time, cookie, action.blockNum) : await this.consumer.getPriceAtPoint(token, time, cookie);
         } catch (e: unknown) {
             // Swallow PriceFeedError and leave pricepoint undefined
             if (!(e instanceof PriceFeedError)) {
                 throw e;
             }
         }
-        if (!pricepoint || pricepoint <= 0) {
+        if (!pricepoint || pricepoint <= 0 || (action && !Number.isFinite(pricepoint))) {
+            if (action) {
+                throw new SaleError(`Shop did not find a valid price for token ${token}.`, action.aid, ErrorType.SaleOfferMismatch);
+            }
             throw new ShopError(`Shop did not find a valid price for token ${token} at time ${time}.`);
         }
-        return amount / pricepoint;
+        return pricepoint;
     }
 
     private async normalizePriceEntry(entry: PriceEntry, time: Date, saleQty: number, cookie?: Cookie) {
@@ -315,7 +322,7 @@ export class Shop<Cookie = void> {
             return {
                 ...entry,
                 currency: entry.accepted_currency,
-                amount: saleQty * (await this.convertCurrency(entry.accepted_currency, entry.amount, time, cookie)),
+                amount: saleQty * (entry.amount / (await this.getConversionPrice(entry.accepted_currency, time, cookie))),
             };
         } else {
             throw new ShopError(`Shop cannot process a sale that has solely USD listed as currency.`);
@@ -327,7 +334,7 @@ export class Shop<Cookie = void> {
         return sale.discount_token;
     }
 
-    private static summarizeCosts(final: PriceEntry[], discount?: NormalizedSaleDiscount) {
+    private static summarizeCosts(final: PriceEntry[], discount?: NormalizedSaleDiscount, secure = false) {
         const m = new Map<string, number>();
         if (discount) {
             m.set(discount.token, discount.qty);
@@ -335,24 +342,36 @@ export class Shop<Cookie = void> {
 
         for (const p of final) {
             const current = m.get(p.currency) ?? 0;
-            m.set(p.currency, current + p.amount);
+            m.set(p.currency, secure ? new BigNumber(current).plus(p.amount).toNumber() : current + p.amount);
         }
 
         return m;
     }
 
-    private applyDiscount(claimedDiscount: NormalizedSaleDiscount | undefined, item: ShopItem, aid: ActionIdentifier, saleQty: number): PriceEntry[] {
-        const providedDiscount = item.discount;
-        if (claimedDiscount) {
-            if (!providedDiscount || providedDiscount.currency !== claimedDiscount.token || providedDiscount.max_amount * saleQty < claimedDiscount.qty) {
-                throw new SaleError(`Claimed discount does not apply to provided discount options.`, aid, ErrorType.SaleDiscountMismatch);
-            }
+    private static discountable(entry: PriceEntry) {
+        return entry.currency === 'USD' || entry.discountable;
+    }
 
+    private static validateDiscount(claimedDiscount: NormalizedSaleDiscount, item: ShopItem, aid: ActionIdentifier, saleQty: number, secure = false) {
+        const providedDiscount = item.discount;
+        if (
+            !providedDiscount ||
+            providedDiscount.currency !== claimedDiscount.token ||
+            (secure ? new BigNumber(providedDiscount.max_amount).times(saleQty).lt(claimedDiscount.qty) : providedDiscount.max_amount * saleQty < claimedDiscount.qty)
+        ) {
+            throw new SaleError(`Claimed discount does not apply to provided discount options.`, aid, ErrorType.SaleDiscountMismatch);
+        }
+        return providedDiscount;
+    }
+
+    private applyDiscount(claimedDiscount: NormalizedSaleDiscount | undefined, item: ShopItem, aid: ActionIdentifier, saleQty: number): PriceEntry[] {
+        if (claimedDiscount) {
+            const providedDiscount = Shop.validateDiscount(claimedDiscount, item, aid, saleQty);
             const nprices: PriceEntry[] = [];
             const discount = claimedDiscount.qty * providedDiscount.discount_rate;
             const discountPerUnit = discount / saleQty;
             for (const entry of item.price) {
-                if (entry.currency === 'USD' || entry.discountable) {
+                if (Shop.discountable(entry)) {
                     const finalPrice = entry.amount - discountPerUnit;
                     nprices.push({ ...entry, amount: Math.max(finalPrice, 0) });
                 } else {
@@ -363,6 +382,58 @@ export class Shop<Cookie = void> {
         } else {
             return item.price;
         }
+    }
+
+    private static ledgerAmount(amount: BigNumber, aid: ActionIdentifier): number {
+        const value = amount.toNumber();
+        if (!amount.isFinite() || amount.lt(0) || amount.decimalPlaces()! > 3 || !amount.eq(value)) {
+            throw new SaleError('Sale transfer amount cannot be represented at ledger precision (3 decimal places).', aid, ErrorType.SaleOfferMismatch);
+        }
+        return value;
+    }
+
+    private async securePrices(
+        item: ShopItem,
+        saleQty: number,
+        discount: NormalizedSaleDiscount | undefined,
+        aid: ActionIdentifier,
+        block: NonNullable<SaleAction['op']>,
+        cookie?: Cookie,
+    ) {
+        let budget = new BigNumber(0);
+        if (discount) {
+            const provided = Shop.validateDiscount(discount, item, aid, saleQty, true);
+            // Apply discounts in config order, then convert USD prices.
+            const currencies = new Set(item.price.filter(Shop.discountable).map((entry) => entry.currency));
+            if (currencies.size > 1) {
+                throw new SaleError('Sale discount cannot be allocated across different price currencies.', aid, ErrorType.SaleDiscountMismatch);
+            }
+            budget = new BigNumber(discount.qty).times(provided.discount_rate);
+        }
+
+        const prices: PriceEntry[] = [];
+        for (const entry of item.price) {
+            let amount = new BigNumber(entry.amount).times(saleQty);
+            if (discount && Shop.discountable(entry)) {
+                const applied = BigNumber.minimum(amount, budget);
+                amount = amount.minus(applied);
+                budget = budget.minus(applied);
+            }
+            let currency = entry.currency;
+            if (currency === 'USD') {
+                if (!entry.accepted_currency) {
+                    throw new ShopError(`Shop cannot process a sale that has solely USD listed as currency.`);
+                }
+                currency = entry.accepted_currency;
+                const rate = await this.getConversionPrice(currency, block.block_time, cookie, { aid, blockNum: block.block_num });
+                // Round the converted cost up to the next 0.001 token.
+                const scaled = amount.shiftedBy(3);
+                const units = scaled.dividedToIntegerBy(rate);
+                amount = units.plus(scaled.mod(rate).gt(0) ? 1 : 0).shiftedBy(-3);
+            }
+            prices.push({ ...entry, currency, amount: Shop.ledgerAmount(amount, aid) });
+        }
+        return prices;
     }
 
     async currentSupply(id: string | symbol, cookie?: Cookie) {
@@ -423,7 +494,7 @@ export class Shop<Cookie = void> {
     /**
      * Returns a validated record of all side-effects that need to be persisted in the database.
      */
-    async precalculateSale(player: string, sale: Sale, aid: ActionIdentifier, rng: PRNG, cookie?: Cookie): Promise<{ result: SaleResult[]; report: SaleReport }> {
+    async precalculateSale(player: string, sale: Sale, aid: SaleAction, rng: PRNG, cookie?: Cookie): Promise<{ result: SaleResult[]; report: SaleReport }> {
         const matchingShopItem = this.tokenSales.get(sale.id);
         if (!matchingShopItem) {
             throw new SaleError(`Sale [${String(sale.id)}] does not seem to exist`, aid, ErrorType.NoSuchSale);
@@ -439,7 +510,8 @@ export class Shop<Cookie = void> {
         }
 
         const { start_date, balance_account } = item;
-        const now = this.time.current();
+        const actionBlock = aid.op && this.useSecurePricing(aid.op.block_num) ? aid.op : undefined;
+        const now = actionBlock ? actionBlock.block_time : this.time.current();
 
         if (now === undefined) {
             throw new ShopError(`Shop had to process a sale before it processed a block.`);
@@ -466,19 +538,24 @@ export class Shop<Cookie = void> {
         }
 
         const claimedDiscount = this.normalizeDiscount(sale);
-        const finalPrice: PriceEntry[] = [];
+        const secure = actionBlock !== undefined;
+        const finalPrice = actionBlock ? await this.securePrices(item, sale.qty, claimedDiscount, aid, actionBlock, cookie) : [];
         const priceReports: TypeItem[] = [];
-        for (const pe of this.applyDiscount(claimedDiscount, item, aid, sale.qty)) {
-            const price = await this.normalizePriceEntry(pe, now, sale.qty, cookie);
-            finalPrice.push(price);
-            priceReports.push(...priceReport(price));
+        if (secure) {
+            priceReports.push(...finalPrice.flatMap(priceReport));
+        } else {
+            for (const pe of this.applyDiscount(claimedDiscount, item, aid, sale.qty)) {
+                const price = await this.normalizePriceEntry(pe, now, sale.qty, cookie);
+                finalPrice.push(price);
+                priceReports.push(...priceReport(price));
+            }
         }
 
         if (bonus.type === 'valid') {
             finalPrice.push({ amount: bonus.token_qty, currency: bonus.token });
         }
 
-        const summary = Shop.summarizeCosts(finalPrice, claimedDiscount);
+        const summary = Shop.summarizeCosts(finalPrice, claimedDiscount, secure);
 
         const balances = (await this.balanceGetter.getBalances(player, cookie)).reduce((m, x) => {
             const current = m.get(x.token) ?? 0;
@@ -510,6 +587,26 @@ export class Shop<Cookie = void> {
             const ds = price.distributions;
             if (d && ds) {
                 throw new ShopError(`Sale [${String(sale.id)}] has both distribution and distributions: [${JSON.stringify(d)}] and [${JSON.stringify(ds)}}]`);
+            }
+            if (secure) {
+                const parts = ds ?? (d ? [d] : []);
+                let totalFraction = new BigNumber(0);
+                const total = new BigNumber(price.amount);
+                let remainder = total;
+                for (const part of parts) {
+                    if (!Number.isFinite(part.fraction) || part.fraction < 0) {
+                        throw new SaleError('Sale distribution fractions must be finite and nonnegative.', aid, ErrorType.SaleOfferMismatch);
+                    }
+                    totalFraction = totalFraction.plus(part.fraction);
+                    if (totalFraction.gt(1)) {
+                        throw new SaleError('Sale distribution fractions sum to more than 1.', aid, ErrorType.SaleOfferMismatch);
+                    }
+                    const amount = total.times(part.fraction).shiftedBy(3).integerValue(BigNumber.ROUND_DOWN).shiftedBy(-3);
+                    results.push({ from: player, to: part.account, token: price.currency, amount: Shop.ledgerAmount(amount, aid) });
+                    remainder = remainder.minus(amount);
+                }
+                results.push({ from: player, to: balance_account, token: price.currency, amount: Shop.ledgerAmount(remainder, aid) });
+                continue;
             }
             // TODO: add invariant of total transferred tokens staying the same: distribution should be strictly equal.
             if (d) {
@@ -581,6 +678,11 @@ export class Shop<Cookie = void> {
             },
         );
 
+        if (secure) {
+            // Check every transfer before writing any of them.
+            const result = results.filter((transfer) => Shop.ledgerAmount(new BigNumber(transfer.amount), aid) > 0);
+            return { result, report };
+        }
         return { result: results, report };
     }
 }

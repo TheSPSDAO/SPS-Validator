@@ -14,10 +14,14 @@ import {
     AdminAction,
     EventLog,
     addRoutesForClass,
+    ErrorType,
+    roundPriceForNumeric12_6,
+    ValidationError,
 } from '@steem-monsters/splinterlands-validator';
 import { inject, injectable } from 'tsyringe';
 import { InferType, number, object } from 'yup';
 import { TOKENS } from '../../features/tokens';
+import { TransitionManager } from '../../features/transition';
 import { price_feed } from '../schema';
 
 export const legacy_price_feed = new Schema.Schema(
@@ -36,13 +40,26 @@ function normalizeLegacyPriceFeed(priceFeed: InferType<typeof legacy_price_feed.
 
 // TODO: Still pretty coupled with SPS validator requirements.
 export class AdminPriceFeedAction extends AdminAction<typeof price_feed.actionSchema> {
-    constructor(adminMembership: AdminMembership, private readonly producer: PriceFeedProducer, op: OperationData, data: unknown, index?: number) {
+    constructor(
+        adminMembership: AdminMembership,
+        private readonly producer: PriceFeedProducer,
+        private readonly transitionManager: TransitionManager,
+        op: OperationData,
+        data: unknown,
+        index?: number,
+    ) {
         super(adminMembership, price_feed, op, data, index);
+    }
+
+    override async validate(trx?: Trx): Promise<boolean> {
+        await super.validate(trx);
+        this.safePriceUpdates();
+        return true;
     }
 
     async process(trx?: Trx): Promise<EventLog[]> {
         const results: EventLog[] = [];
-        for (const update of this.params.updates) {
+        for (const update of this.safePriceUpdates()) {
             results.push(
                 ...(await this.producer.addPriceEntry(
                     {
@@ -59,19 +76,33 @@ export class AdminPriceFeedAction extends AdminAction<typeof price_feed.actionSc
         return results;
     }
 
+    private safePriceUpdates() {
+        if (!this.transitionManager.isTransitioned('validator_security_fixes', this.op.block_num)) {
+            return this.params.updates;
+        }
+
+        return this.params.updates.map((update) => {
+            const price = roundPriceForNumeric12_6(update.price);
+            if (price === undefined) {
+                throw new ValidationError(`Price for ${update.token} cannot fit PostgreSQL numeric(12,6) after rounding.`, this, ErrorType.InvalidConfig);
+            }
+            return { ...update, price };
+        });
+    }
+
     protected priceUpdateAccount(): string {
         return this.op.account;
     }
 }
 
 export class TopPriceFeedAction extends Action<typeof price_feed.actionSchema> {
-    constructor(op: OperationData, data: unknown, index: number, private readonly producer: PriceFeedProducer) {
+    constructor(op: OperationData, data: unknown, index: number, private readonly producer: PriceFeedProducer, private readonly transitionManager: TransitionManager) {
         super(price_feed, op, data, index);
     }
 
     async process(trx?: Trx): Promise<EventLog[]> {
         const results: EventLog[] = [];
-        for (const update of this.params.updates) {
+        for (const update of this.safePriceUpdates()) {
             // we only need sps price right now, and only sps price is being sent
             if (update.token !== TOKENS.SPS) {
                 continue;
@@ -94,15 +125,30 @@ export class TopPriceFeedAction extends Action<typeof price_feed.actionSchema> {
     }
 
     async validate(_trx?: Trx): Promise<boolean> {
+        this.safePriceUpdates();
         return true;
+    }
+
+    private safePriceUpdates() {
+        if (!this.transitionManager.isTransitioned('validator_security_fixes', this.op.block_num)) {
+            return this.params.updates;
+        }
+
+        return this.params.updates.map((update) => {
+            const price = roundPriceForNumeric12_6(update.price);
+            if (price === undefined) {
+                throw new ValidationError(`Price for ${update.token} cannot fit PostgreSQL numeric(12,6) after rounding.`, this, ErrorType.InvalidConfig);
+            }
+            return { ...update, price };
+        });
     }
 }
 
 class LegacyAdminPriceFeedAction extends Action<typeof legacy_price_feed.actionSchema> {
     private readonly proxy: AdminPriceFeedAction;
-    constructor(adminMembership: AdminMembership, producer: PriceFeedProducer, op: OperationData, data: unknown, index?: number) {
+    constructor(adminMembership: AdminMembership, producer: PriceFeedProducer, transitionManager: TransitionManager, op: OperationData, data: unknown, index?: number) {
         super(legacy_price_feed, op, data, index);
-        this.proxy = new AdminPriceFeedAction(adminMembership, producer, op, { action: this.id, params: normalizeLegacyPriceFeed(this.params) }, index);
+        this.proxy = new AdminPriceFeedAction(adminMembership, producer, transitionManager, op, { action: this.id, params: normalizeLegacyPriceFeed(this.params) }, index);
     }
 
     validate(trx?: Trx) {
@@ -116,17 +162,21 @@ class LegacyAdminPriceFeedAction extends Action<typeof legacy_price_feed.actionS
 
 @injectable()
 class AdminBuilder implements ActionFactory<LegacyAdminPriceFeedAction> {
-    constructor(@inject(AdminMembership) private readonly adminMembership: AdminMembership, @inject(RawPriceFeed) private readonly producer: PriceFeedProducer) {}
+    constructor(
+        @inject(AdminMembership) private readonly adminMembership: AdminMembership,
+        @inject(RawPriceFeed) private readonly producer: PriceFeedProducer,
+        @inject(TransitionManager) private readonly transitionManager: TransitionManager,
+    ) {}
     build(op: OperationData, data: unknown, index?: number) {
-        return new LegacyAdminPriceFeedAction(this.adminMembership, this.producer, op, data, index);
+        return new LegacyAdminPriceFeedAction(this.adminMembership, this.producer, this.transitionManager, op, data, index);
     }
 }
 
 @injectable()
 class TopBuilder implements ActionFactory<TopPriceFeedAction> {
-    constructor(@inject(TopPriceFeedWrapper) private readonly producer: TopPriceFeedWrapper) {}
+    constructor(@inject(TopPriceFeedWrapper) private readonly producer: TopPriceFeedWrapper, @inject(TransitionManager) private readonly transitionManager: TransitionManager) {}
     build(op: OperationData, data: unknown, index: number) {
-        return new TopPriceFeedAction(op, data, index, this.producer);
+        return new TopPriceFeedAction(op, data, index, this.producer, this.transitionManager);
     }
 }
 

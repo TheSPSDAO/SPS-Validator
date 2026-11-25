@@ -1,4 +1,5 @@
 import { BalanceRepository, LastBlockCache, log, LogLevel, PriceFeedConsumer, Prime, Shop, ShopConfig, ShopWatch, Trx } from '@steem-monsters/splinterlands-validator';
+import { TransitionManager } from '../features/transition';
 
 class Clock {
     constructor(private readonly lastBlockCache: LastBlockCache) {}
@@ -9,8 +10,14 @@ class Clock {
 }
 
 export class ValidatorShop extends Shop<Trx> implements Prime {
-    constructor(lastBlockCache: LastBlockCache, balanceRepository: BalanceRepository, consumer: PriceFeedConsumer, private readonly watcher: ShopWatch) {
-        super(new Clock(lastBlockCache), balanceRepository, consumer);
+    constructor(
+        lastBlockCache: LastBlockCache,
+        balanceRepository: BalanceRepository,
+        consumer: PriceFeedConsumer,
+        private readonly watcher: ShopWatch,
+        transitionManager: TransitionManager,
+    ) {
+        super(new Clock(lastBlockCache), balanceRepository, consumer, (blockNum) => transitionManager.isTransitioned('validator_security_fixes', blockNum));
     }
 
     private static readonly UPDATE_SHOP: unique symbol = Symbol('UpdateShop');

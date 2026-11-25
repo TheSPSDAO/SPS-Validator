@@ -61,6 +61,15 @@ export class BlockProcessor<T extends SynchronisationConfig> {
         const operations: Operation[] = [];
         const transformedBlock = this.transformBlock(block);
         await this.sync.waitToProcessBlock(transformedBlock.block_num);
+        if (this.requiresHiveParentValidation(transformedBlock)) {
+            const previousBlock = await this.blockRepository.getByBlockNum(transformedBlock.block_num - 1);
+            if (previousBlock && previousBlock.block_id !== transformedBlock.previous) {
+                throw new Error(`Hive block ${transformedBlock.block_num} does not extend the stored previous block.`);
+            }
+            if (!previousBlock && (await this.blockRepository.getLatestBlockNum()) !== null) {
+                throw new Error(`Cannot validate Hive block ${transformedBlock.block_num}: its previous block is not stored.`);
+            }
+        }
         const { block_hash, reward } = await this.trxStarter.withTransaction(async (trx) => {
             const reward = await this.calculateBlockReward(transformedBlock);
             // TODO: procesVirtualOps
@@ -78,7 +87,7 @@ export class BlockProcessor<T extends SynchronisationConfig> {
             for (const t of transformedBlock.transactions) {
                 for (const [op_index, op] of t.transaction.operations.entries()) {
                     if (BlockProcessor.isAccountCreationOperation(op)) {
-                        await this.hiveAccountRepository.upsert({ name: op[1].new_account_name, authority: {} });
+                        await this.hiveAccountRepository.upsert({ name: op[1].new_account_name, authority: {} }, trx);
                         continue;
                     }
 
@@ -124,6 +133,10 @@ export class BlockProcessor<T extends SynchronisationConfig> {
      */
     protected transformBlock(block: NBlock): NBlock {
         return block;
+    }
+
+    protected requiresHiveParentValidation(_block: NBlock): boolean {
+        return false;
     }
 
     private async trySubmitBlockValidation(block_num: number, l2_block_id: string, attempts = 5): Promise<void> {

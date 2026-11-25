@@ -12,6 +12,7 @@ import {
 import { unstake_tokens } from '../schema';
 import { SUPPORTED_TOKENS } from '../../features/tokens';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class UnstakeTokensAction extends Action<typeof unstake_tokens.actionSchema> {
     constructor(
@@ -20,8 +21,9 @@ export class UnstakeTokensAction extends Action<typeof unstake_tokens.actionSche
         index: number,
         private readonly balanceRepository: BalanceRepository,
         private readonly tokenUnstakingRepository: TokenUnstakingRepository,
+        transitions: TransitionManager,
     ) {
-        super(unstake_tokens, op, data, index);
+        super(unstake_tokens.forOperation(op, transitions), op, data, index);
     }
 
     async validate(trx?: Trx) {
@@ -68,5 +70,5 @@ export class UnstakeTokensAction extends Action<typeof unstake_tokens.actionSche
     }
 }
 
-const Builder = MakeActionFactory(UnstakeTokensAction, BalanceRepository, TokenUnstakingRepository);
+const Builder = MakeActionFactory(UnstakeTokensAction, BalanceRepository, TokenUnstakingRepository, TransitionManager);
 export const Router = MakeRouter(unstake_tokens.action_name, Builder);

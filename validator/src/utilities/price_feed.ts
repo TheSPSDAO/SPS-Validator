@@ -6,6 +6,7 @@ import { PriceEntry, PriceHistoryRepository } from '../entities/tokens/price_his
 import { Trx } from '../db/tables';
 import { Cloneable, Prime } from './traits';
 import { BlockRepository } from '../entities/block';
+import { roundPgNumeric } from './pg_numeric';
 
 export interface PriceFeedProducer {
     addPriceEntry(pe: PriceEntry, trx?: Trx): Promise<EventLog[]>;
@@ -14,11 +15,25 @@ export const PriceFeedProducer: unique symbol = Symbol.for('PriceFeedProducer');
 
 export class PriceFeedError extends Error {}
 
+// Use quotes no more than 24 hours old and timestamped at or before the purchase.
+export const POSTGRES_PRICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const MINIMUM_FRESH_TOP_VALIDATOR_QUOTES = 3;
+
+export function roundPriceForNumeric12_6(value: unknown): number | undefined {
+    const price = roundPgNumeric(value, 12, 6);
+    return price?.gt(0) ? price.toNumber() : undefined;
+}
+
+export type PriceFeedSafetyPolicy = {
+    isActiveAt: (block_time: Date, trx?: Trx, block_num?: number) => Promise<boolean>;
+    getTopValidators: (trx?: Trx) => Promise<ReadonlySet<string>>;
+};
+
 export interface PriceFeedConsumer {
     /**
      * @throws PriceFeedError
      */
-    getPriceAtPoint(token: string, block_time: Date, trx?: Trx): Promise<number | undefined>;
+    getPriceAtPoint(token: string, block_time: Date, trx?: Trx, block_num?: number): Promise<number | undefined>;
     /**
      * @throws PriceFeedError
      */
@@ -70,12 +85,17 @@ export class RawPriceFeed extends Cache<Map<string, PriceEntry[]>, PriceEntry> i
         this.#lock = false;
     }
 
-    constructor(private readonly priceHistoryRepository: PriceHistoryRepository, private readonly calculator: PriceCalculator, private readonly blockRepository: BlockRepository) {
+    constructor(
+        private readonly priceHistoryRepository: PriceHistoryRepository,
+        private readonly calculator: PriceCalculator,
+        private readonly blockRepository: BlockRepository,
+        private readonly safetyPolicy?: PriceFeedSafetyPolicy,
+    ) {
         super(new Map());
     }
 
     clone(): RawPriceFeed {
-        return new RawPriceFeed(this.priceHistoryRepository, this.calculator, this.blockRepository);
+        return new RawPriceFeed(this.priceHistoryRepository, this.calculator, this.blockRepository, this.safetyPolicy);
     }
 
     async prime(trx?: Trx) {
@@ -94,14 +114,10 @@ export class RawPriceFeed extends Cache<Map<string, PriceEntry[]>, PriceEntry> i
         }
     }
 
-    async getPriceAtPoint(token: string, block_time: Date, trx?: Trx): Promise<number | undefined> {
+    async getPriceAtPoint(token: string, block_time: Date, trx?: Trx, block_num?: number): Promise<number | undefined> {
         await this.fillStore(trx);
         const relevant = this.value.get(token);
-        if (relevant?.length) {
-            return this.calculator.calculate(block_time, relevant);
-        } else {
-            return;
-        }
+        return this.calculateAtPoint(token, block_time, relevant ?? [], trx, block_num);
     }
 
     async getPricesAtPoint(tokens: string[], block_time: Date, trx?: Trx) {
@@ -109,13 +125,28 @@ export class RawPriceFeed extends Cache<Map<string, PriceEntry[]>, PriceEntry> i
         const results: Array<{ token: string; price: number | undefined }> = [];
         for (const token of tokens) {
             const relevant = this.value.get(token);
-            if (relevant?.length) {
-                results.push({ token, price: this.calculator.calculate(block_time, relevant) });
-            } else {
-                results.push({ token, price: undefined });
-            }
+            results.push({ token, price: await this.calculateAtPoint(token, block_time, relevant ?? [], trx) });
         }
         return results;
+    }
+
+    private async calculateAtPoint(token: string, block_time: Date, entries: PriceEntry[], trx?: Trx, block_num?: number): Promise<number | undefined> {
+        if (!(await this.safetyPolicy?.isActiveAt(block_time, trx, block_num))) {
+            return entries.length ? this.calculator.calculate(block_time, entries) : undefined;
+        }
+
+        const purchaseTime = block_time.getTime();
+        const eligibleValidators = await this.safetyPolicy!.getTopValidators(trx);
+        const freshEntries = entries.filter((entry) => {
+            const quoteTime = entry.block_time.getTime();
+            return eligibleValidators.has(entry.validator) && Number.isFinite(quoteTime) && quoteTime <= purchaseTime && purchaseTime - quoteTime <= POSTGRES_PRICE_MAX_AGE_MS;
+        });
+
+        if (freshEntries.length < MINIMUM_FRESH_TOP_VALIDATOR_QUOTES) {
+            throw new PriceFeedError(`Need at least ${MINIMUM_FRESH_TOP_VALIDATOR_QUOTES} fresh top-validator price entries for ${token}`);
+        }
+
+        return this.calculator.calculate(block_time, freshEntries);
     }
 
     private async fillStore(trx?: Trx) {

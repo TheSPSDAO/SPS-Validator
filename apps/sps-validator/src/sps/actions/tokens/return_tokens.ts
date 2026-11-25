@@ -2,11 +2,12 @@ import { OperationData, DelegationManager, Action, Trx, EventLog } from '@steem-
 import { return_tokens } from '../schema';
 import { Result } from '@steem-monsters/lib-monad';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class ReturnTokensAction extends Action<typeof return_tokens.actionSchema> {
     private readonly fromPlayer: string;
-    constructor(op: OperationData, data: unknown, index: number, private readonly delegationManager: DelegationManager) {
-        super(return_tokens, op, data, index);
+    constructor(op: OperationData, data: unknown, index: number, private readonly delegationManager: DelegationManager, transitions: TransitionManager) {
+        super(return_tokens.forOperation(op, transitions), op, data, index);
         this.fromPlayer = this.params.player ?? this.op.account;
     }
 
@@ -49,5 +50,5 @@ export class ReturnTokensAction extends Action<typeof return_tokens.actionSchema
     }
 }
 
-const Builder = MakeActionFactory(ReturnTokensAction, DelegationManager);
+const Builder = MakeActionFactory(ReturnTokensAction, DelegationManager, TransitionManager);
 export const Router = MakeRouter(return_tokens.action_name, Builder);

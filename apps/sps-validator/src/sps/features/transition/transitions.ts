@@ -16,6 +16,7 @@ export const TransitionPointDescriptions = {
     fix_multi_undelegate_crash:
         'Transition point for fixing a crash that can occur when undelegating sps from the same account multiple times in the same tx. This is a one-time transition point that is part of version 1.3.1.',
     delegation_offer_block: 'Transition point for enabling delegation offer creation.',
+    validator_security_fixes: 'Transition point for validator transaction, unstaking, shop, and price-feed safeguards.',
 } as const;
 
 export type TransitionPoints = {

@@ -2,11 +2,12 @@ import { OperationData, DelegationManager, Action, Trx, EventLog } from '@steem-
 import { undelegate_tokens } from '../schema';
 import { Result } from '@steem-monsters/lib-monad';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class UndelegateTokensAction extends Action<typeof undelegate_tokens.actionSchema> {
     private readonly toPlayer: string;
-    constructor(op: OperationData, data: unknown, index: number, private readonly delegationManager: DelegationManager) {
-        super(undelegate_tokens, op, data, index);
+    constructor(op: OperationData, data: unknown, index: number, private readonly delegationManager: DelegationManager, transitions: TransitionManager) {
+        super(undelegate_tokens.forOperation(op, transitions), op, data, index);
         this.toPlayer = this.params.player ?? this.op.account;
     }
 
@@ -49,5 +50,5 @@ export class UndelegateTokensAction extends Action<typeof undelegate_tokens.acti
     }
 }
 
-const Builder = MakeActionFactory(UndelegateTokensAction, DelegationManager);
+const Builder = MakeActionFactory(UndelegateTokensAction, DelegationManager, TransitionManager);
 export const Router = MakeRouter(undelegate_tokens.action_name, Builder);

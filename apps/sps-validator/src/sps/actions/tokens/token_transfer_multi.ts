@@ -14,7 +14,7 @@ export class TokenTransferMultiAction extends Action<typeof token_transfer_multi
         private readonly hiveAccountRepository: HiveAccountRepository,
         private readonly transitionManager: TransitionManager,
     ) {
-        super(token_transfer_multi, op, data, index);
+        super(token_transfer_multi.forOperation(op, transitionManager), op, data, index);
     }
 
     override isSupported(): boolean {

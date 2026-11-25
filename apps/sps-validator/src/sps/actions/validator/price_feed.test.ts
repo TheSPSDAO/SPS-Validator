@@ -4,10 +4,11 @@ import { inject, injectable } from 'tsyringe';
 import { container } from '../../../__tests__/test-composition-root';
 import { BlockEntity, ConfigEntity, PriceFeedConsumer } from '@steem-monsters/splinterlands-validator';
 import { SpsConfigLoader } from '../../config';
+import { TransitionManager } from '../../features/transition';
 
 @injectable()
 class Fixture extends BaseFixture {
-    constructor(@inject(PriceFeedConsumer) readonly consumer: PriceFeedConsumer) {
+    constructor(@inject(PriceFeedConsumer) readonly consumer: PriceFeedConsumer, @inject(TransitionManager) readonly transitionManager: TransitionManager) {
         super();
     }
 }
@@ -157,4 +158,24 @@ test.dbOnly('Not top validator price_feed', async () => {
     );
     const result = await fixture.testHelper.lookupPriceFeedRecord('steemmonsters', 'SPS');
     expect(result).toBeNull();
+});
+
+test.dbOnly('Rejects an overflowing update before writing any price-feed updates after activation', async () => {
+    const activationBlock = fixture.transitionManager.transitionPoints.validator_security_fixes;
+    await fixture.testHelper.insertDummyValidator('steemmonsters', true, 10);
+
+    await fixture.opsHelper.processOp(
+        'price_feed',
+        'steemmonsters',
+        {
+            updates: [
+                { token: 'SPS', price: 3.2 },
+                { token: 'DEC', price: '1000000' },
+            ],
+        },
+        { block_num: activationBlock },
+    );
+
+    expect(await fixture.testHelper.lookupPriceFeedRecord('steemmonsters', 'SPS')).toBeNull();
+    expect(await fixture.testHelper.lookupPriceFeedRecord('steemmonsters', 'DEC')).toBeNull();
 });

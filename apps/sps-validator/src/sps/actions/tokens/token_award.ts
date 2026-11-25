@@ -2,10 +2,18 @@ import { BalanceRepository, OperationData, TokenSupport, AdminMembership, AdminA
 import { token_award } from '../schema';
 import { SUPPORTED_TOKENS } from '../../features/tokens';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class TokenAwardAction extends AdminAction<typeof token_award.actionSchema> {
-    constructor(op: OperationData, data: unknown, index: number, adminMembership: AdminMembership, private readonly balanceRepository: BalanceRepository) {
-        super(adminMembership, token_award, op, data, index);
+    constructor(
+        op: OperationData,
+        data: unknown,
+        index: number,
+        adminMembership: AdminMembership,
+        private readonly balanceRepository: BalanceRepository,
+        transitions: TransitionManager,
+    ) {
+        super(adminMembership, token_award.forOperation(op, transitions), op, data, index);
     }
 
     override async validate(trx?: Trx) {
@@ -36,5 +44,5 @@ export class TokenAwardAction extends AdminAction<typeof token_award.actionSchem
     }
 }
 
-const Builder = MakeActionFactory(TokenAwardAction, AdminMembership, BalanceRepository);
+const Builder = MakeActionFactory(TokenAwardAction, AdminMembership, BalanceRepository, TransitionManager);
 export const Router = MakeRouter(token_award.action_name, Builder);

@@ -2,6 +2,9 @@ import { Fixture } from '../../../__tests__/action-fixture';
 import { container } from '../../../__tests__/test-composition-root';
 import { TransitionCfg } from '../../features/transition';
 import { TOKENS } from '../../features/tokens';
+import { BlockRepository, ErrorType, NBlock, TransactionEntity } from '@steem-monsters/splinterlands-validator';
+import { SignedTransactionInBlock } from 'splinterlands-dhive-sl';
+import { SpsBlockProcessor } from '../../processor';
 
 const fixture = container.resolve(Fixture);
 let transitionPoints: TransitionCfg = null!;
@@ -683,6 +686,94 @@ describe('delegation_offer parameter validation', () => {
 
 describe('delegation_offer create and fulfill', () => {
     const getBlockAfterTransition = () => transitionPoints.transition_points.delegation_offer_block + 10;
+
+    test.dbOnly.each([
+        ['oversized rental ID', { rental_id: 'r'.repeat(101), expiration_blocks: 100000 }],
+        ['duration integer overflow', { rental_id: 'invalid-rental', expiration_blocks: 2147483648 }],
+        ['expiration block integer overflow', { rental_id: 'invalid-rental', expiration_blocks: 2147483647 }],
+        ['numeric string duration', { rental_id: 'invalid-rental', expiration_blocks: '100000' }],
+    ])('rejects %s and processes a valid fulfillment in the next block', async (_label, metadata) => {
+        const blockNum = getBlockAfterTransition();
+        const txId = 'tx-bounded-rental';
+        await fixture.testHelper.setStaked(lender, 1000);
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            lender,
+            {
+                type: 'delegation_offer',
+                controllers: [lender],
+                params: { token: TOKENS.SPSP, qty: 100, lender, price: 0.001 },
+            },
+            { block_num: blockNum, transaction: txId },
+        );
+        expect(await fixture.testHelper.getPromise('delegation_offer', txId)).toMatchObject({ status: 'open' });
+
+        const processor = container.resolve(SpsBlockProcessor);
+        const blocks = container.resolve(BlockRepository);
+        const processFulfillmentBlock = (block_num: number, transactionId: string, rentalMetadata: Record<string, unknown>, previousHash: string) => {
+            const block = new NBlock(
+                block_num,
+                {
+                    timestamp: '2024-01-01T12:00:00.000',
+                    transactions: [
+                        new SignedTransactionInBlock({
+                            transaction_id: transactionId,
+                            block_num,
+                            transaction_num: 0,
+                            ref_block_num: 0,
+                            ref_block_prefix: 0,
+                            expiration: '2024-01-01T12:01:00',
+                            operations: [
+                                [
+                                    'custom_json',
+                                    {
+                                        required_auths: [],
+                                        required_posting_auths: [lender],
+                                        id: `${fixture.cfg.custom_json_prefix}fulfill_promise`,
+                                        json: JSON.stringify({ id: txId, type: 'delegation_offer', metadata: { borrower, qty: 100, ...rentalMetadata } }),
+                                    },
+                                ],
+                            ],
+                            extensions: [],
+                            signatures: [],
+                        }),
+                    ],
+                    transaction_ids: [transactionId],
+                    block_id: `block_${block_num}`,
+                    previous: `block_${block_num - 1}`,
+                },
+                { l2_block_id: previousHash },
+            );
+            return processor.process(block, block_num);
+        };
+        const invalidBlock = await processFulfillmentBlock(blockNum + 1, 'tx-invalid-rental', metadata, 'previous-hash');
+
+        expect(await blocks.getLatestBlockNum()).toBe(blockNum + 1);
+        expect(await fixture.handle.query(TransactionEntity).where('id', 'tx-invalid-rental').getSingle()).toMatchObject({
+            success: false,
+            error: String(ErrorType.InvalidPromiseParams),
+        });
+        expect(await fixture.testHelper.getRentalDelegation(metadata.rental_id)).toBeNull();
+        expect(await fixture.testHelper.getPromise('delegation_offer', txId)).toMatchObject({
+            status: 'open',
+            params: { qty_remaining: 100 },
+        });
+        expect((await fixture.testHelper.getDummyToken('$DELEGATION_PROMISES', TOKENS.SPSP_IN))?.balance).toBe(100);
+        expect((await fixture.testHelper.getDummyToken(borrower, TOKENS.SPSP_IN))?.balance ?? 0).toBe(0);
+
+        const rentalId = 'r'.repeat(100);
+        const nextBlock = blockNum + 2;
+        await processFulfillmentBlock(nextBlock, 'tx-valid-rental', { rental_id: rentalId, expiration_blocks: 2147483647 - nextBlock }, invalidBlock.block_hash);
+
+        expect(await blocks.getLatestBlockNum()).toBe(nextBlock);
+        expect(await fixture.handle.query(TransactionEntity).where('id', 'tx-valid-rental').getSingle()).toMatchObject({ success: true });
+        expect(await fixture.testHelper.getRentalDelegation(rentalId)).toMatchObject({
+            expiration_block: 2147483647,
+            expiration_blocks: 2147483647 - nextBlock,
+        });
+        expect(await fixture.testHelper.getPromise('delegation_offer', txId)).toMatchObject({ status: 'completed' });
+        expect((await fixture.testHelper.getDummyToken(borrower, TOKENS.SPSP_IN))?.balance).toBe(100);
+    });
 
     test.dbOnly('create locks SPSP into system account, fulfill delegates to borrower and creates rental record', async () => {
         const blockNum = getBlockAfterTransition();
@@ -1473,5 +1564,145 @@ describe('delegation_offer reverse', () => {
         // Promise should still be fulfilled (reverse was rejected)
         const promise = await fixture.testHelper.getPromise('delegation_offer', 'offer-1');
         expect(promise!.status).toBe('fulfilled');
+    });
+});
+
+// ─── CANCEL_PROMISE_MULTI ──────────────────────────────────────────────────────
+
+describe('cancel_promise_multi', () => {
+    const getActivationBlock = () => transitionPoints.transition_points.validator_security_fixes;
+    const offerIds = ['tx-multi-1', 'tx-multi-2'];
+
+    const createOffers = async (creator = lender) => {
+        await fixture.testHelper.setStaked(creator, 1000);
+        for (const [i, txId] of offerIds.entries()) {
+            await fixture.opsHelper.processOp(
+                'create_promise',
+                creator,
+                {
+                    type: 'delegation_offer',
+                    controllers: [controller],
+                    params: { token: TOKENS.SPSP, qty: 100, lender: creator, price: 0.001 },
+                },
+                { block_num: getActivationBlock() - 10 + i, transaction: txId },
+            );
+        }
+        expect((await fixture.testHelper.getDummyToken(creator, TOKENS.SPSP_OUT))?.balance).toBe(200);
+    };
+
+    const cancelMulti = (ids: unknown, account = lender, block_num = getActivationBlock() + 10) =>
+        fixture.opsHelper.processOp('cancel_promise_multi', account, { type: 'delegation_offer', ids }, { block_num, transaction: 'tx-cancel-multi' });
+
+    const expectUnchanged = async () => {
+        for (const txId of offerIds) {
+            expect((await fixture.testHelper.getPromise('delegation_offer', txId))?.status).toBe('open');
+        }
+        expect((await fixture.testHelper.getDummyToken(lender, TOKENS.SPSP_OUT))?.balance).toBe(200);
+        expect((await fixture.testHelper.getDummyToken('$DELEGATION_PROMISES', TOKENS.SPSP_IN))?.balance).toBe(200);
+    };
+
+    test.dbOnly('cancels every listed offer and returns all locked SPSP to the lender', async () => {
+        await createOffers();
+
+        await expect(cancelMulti(offerIds)).resolves.toBeUndefined();
+
+        for (const txId of offerIds) {
+            const promise = await fixture.testHelper.getPromise('delegation_offer', txId);
+            expect(promise?.status).toBe('cancelled');
+            const cancelHistory = (await fixture.testHelper.getPromiseHistory(promise!.id)).filter((h) => h.action === 'cancel');
+            expect(cancelHistory).toHaveLength(1);
+            expect(cancelHistory[0]).toMatchObject({ previous_status: 'open', new_status: 'cancelled', player: lender });
+        }
+        expect((await fixture.testHelper.getDummyToken(lender, TOKENS.SPSP_OUT))?.balance ?? 0).toBe(0);
+        expect((await fixture.testHelper.getDummyToken('$DELEGATION_PROMISES', TOKENS.SPSP_IN))?.balance ?? 0).toBe(0);
+    });
+
+    test.dbOnly('duplicate ids cancel each offer only once', async () => {
+        await createOffers();
+
+        await expect(cancelMulti([offerIds[0], offerIds[0]])).resolves.toBeUndefined();
+
+        const promise = await fixture.testHelper.getPromise('delegation_offer', offerIds[0]);
+        expect(promise?.status).toBe('cancelled');
+        expect((await fixture.testHelper.getPromiseHistory(promise!.id)).filter((h) => h.action === 'cancel')).toHaveLength(1);
+        expect((await fixture.testHelper.getDummyToken(lender, TOKENS.SPSP_OUT))?.balance).toBe(100);
+    });
+
+    test.dbOnly('is ignored before the validator_security_fixes transition and processed from it', async () => {
+        await createOffers();
+        const processor = container.resolve(SpsBlockProcessor);
+        const processCancelBlock = (block_num: number, transactionId: string, previousHash: string) =>
+            processor.process(
+                new NBlock(
+                    block_num,
+                    {
+                        timestamp: '2024-01-01T12:00:00.000',
+                        transactions: [
+                            new SignedTransactionInBlock({
+                                transaction_id: transactionId,
+                                block_num,
+                                transaction_num: 0,
+                                ref_block_num: 0,
+                                ref_block_prefix: 0,
+                                expiration: '2024-01-01T12:01:00',
+                                operations: [
+                                    [
+                                        'custom_json',
+                                        {
+                                            required_auths: [lender],
+                                            required_posting_auths: [],
+                                            id: `${fixture.cfg.custom_json_prefix}cancel_promise_multi`,
+                                            json: JSON.stringify({ type: 'delegation_offer', ids: offerIds }),
+                                        },
+                                    ],
+                                ],
+                                extensions: [],
+                                signatures: [],
+                            }),
+                        ],
+                        transaction_ids: [transactionId],
+                        block_id: `block_${block_num}`,
+                        previous: `block_${block_num - 1}`,
+                    },
+                    { l2_block_id: previousHash },
+                ),
+                block_num,
+            );
+
+        const activation = getActivationBlock();
+        const ignoredBlock = await processCancelBlock(activation - 1, 'tx-cancel-multi-early', 'previous-hash');
+        expect(await fixture.handle.query(TransactionEntity).where('id', 'tx-cancel-multi-early').getSingleOrNull()).toBeNull();
+        await expectUnchanged();
+
+        await processCancelBlock(activation, 'tx-cancel-multi', ignoredBlock.block_hash);
+        expect(await fixture.handle.query(TransactionEntity).where('id', 'tx-cancel-multi').getSingle()).toMatchObject({ success: true });
+        for (const txId of offerIds) {
+            expect((await fixture.testHelper.getPromise('delegation_offer', txId))?.status).toBe('cancelled');
+        }
+        expect((await fixture.testHelper.getDummyToken(lender, TOKENS.SPSP_OUT))?.balance ?? 0).toBe(0);
+    });
+
+    test.dbOnly.each`
+        description                       | ids                                  | account
+        ${'a missing offer'}              | ${[offerIds[0], 'does-not-exist']}   | ${lender}
+        ${'a non-lender account'}         | ${offerIds}                          | ${controller}
+        ${'an empty id list'}             | ${[]}                                | ${lender}
+        ${'non-string ids'}               | ${[1, 2]}                            | ${lender}
+    `('rejects the whole batch for $description', async ({ ids, account }) => {
+        await createOffers();
+
+        await expect(cancelMulti(ids, account)).resolves.toBeUndefined();
+
+        await expectUnchanged();
+    });
+
+    test.dbOnly('rejects the whole batch when an offer is already cancelled', async () => {
+        await createOffers();
+        await fixture.opsHelper.processOp('cancel_promise', lender, { type: 'delegation_offer', id: offerIds[1] }, { block_num: getActivationBlock() + 5 });
+
+        await expect(cancelMulti(offerIds)).resolves.toBeUndefined();
+
+        expect((await fixture.testHelper.getPromise('delegation_offer', offerIds[0]))?.status).toBe('open');
+        expect((await fixture.testHelper.getDummyToken(lender, TOKENS.SPSP_OUT))?.balance).toBe(100);
     });
 });

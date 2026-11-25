@@ -5,7 +5,7 @@ import { IAction } from '../../actions/action';
 import { EventLog } from '../../entities/event_log';
 import { PromiseRepository } from '../../entities/promises/promise';
 import { ErrorType, ValidationError } from '../../entities/errors';
-import { PromiseHandlerRouter } from './promise_handler';
+import { PromiseHandler, PromiseHandlerRouter } from './promise_handler';
 import { AdminMembership } from '../../libs/acl/admin';
 import { ProcessResult, VirtualPayloadSource } from '../../actions/virtual';
 import { BlockRef } from '../../entities/block';
@@ -39,6 +39,10 @@ export type ReversePromiseRequest = {
 export type CancelPromiseRequest = {
     type: string;
     id: string;
+};
+export type CancelPromisesRequest = {
+    type: string;
+    ids: string[];
 };
 export type CompletePromiseRequest = {
     type: string;
@@ -418,9 +422,60 @@ export class PromiseManager implements VirtualPayloadSource {
         }
 
         const promise = (await this.promiseRepository.getPromiseByTypeAndId(request.type, request.id, trx))!;
+        return this.cancelLoadedPromise(handler, promise, action, trx);
+    }
+
+    async validateCancelPromises(request: CancelPromisesRequest, action: IAction, trx?: Trx): Promise<Result<void, Error>> {
+        const handler = this.router.route(action.op.block_num, request.type);
+        if (!handler) {
+            return Result.Err(new ValidationError('Invalid promise type', action, ErrorType.InvalidPromiseType));
+        }
+        const ids = [...new Set(request.ids)];
+        const promises = await this.promiseRepository.getPromisesByTypeAndIds(request.type, ids, trx);
+
+        const notFound = ids.filter((id) => !promises.some((p) => p.ext_id === id));
+        if (notFound.length > 0) {
+            const errorMessage = handler.getPromisesNotFoundErrorMessage(notFound);
+            return Result.Err(new ValidationError(errorMessage, action, ErrorType.InvalidPromise));
+        }
+        const notCancellable = promises.filter((p) => p.status !== 'open' && p.status !== 'fulfilled').map((p) => p.ext_id);
+        if (notCancellable.length > 0) {
+            const errorMessage = handler.getPromisesNotOpenErrorMessage(notCancellable);
+            return Result.Err(new ValidationError(errorMessage, action, ErrorType.InvalidPromiseStatus));
+        }
+
+        for (const promise of promises) {
+            const handlerResult = await handler.validateCancelPromise({ type: request.type, id: promise.ext_id }, promise, action, trx);
+            if (Result.isErr(handlerResult)) {
+                return handlerResult;
+            }
+        }
+
+        return Result.OkVoid();
+    }
+
+    async cancelPromises(request: CancelPromisesRequest, action: IAction, trx?: Trx) {
+        const handler = this.router.route(action.op.block_num, request.type);
+        if (!handler) {
+            throw new Error('Invalid promise type');
+        }
+
+        // Cancel in request order (deduplicated) so results are deterministic regardless of query ordering.
+        const ids = [...new Set(request.ids)];
+        const promises = await this.promiseRepository.getPromisesByTypeAndIds(request.type, ids, trx);
+        const logs: EventLog[] = [];
+        for (const id of ids) {
+            const promise = promises.find((p) => p.ext_id === id)!;
+            logs.push(...(await this.cancelLoadedPromise(handler, promise, action, trx)));
+        }
+        return logs;
+    }
+
+    private async cancelLoadedPromise(handler: PromiseHandler, promise: PromiseEntity, action: IAction, trx?: Trx) {
+        const request = { type: promise.type, id: promise.ext_id };
         const handlerLogs: EventLog[] = [];
         if (promise.status === 'fulfilled') {
-            handlerLogs.push(...(await handler.reversePromise({ type: request.type, id: request.id }, promise, action, trx)));
+            handlerLogs.push(...(await handler.reversePromise(request, promise, action, trx)));
         }
         handlerLogs.push(...(await handler.cancelPromise(request, promise, action, trx)));
         const [_, updateLogs] = await this.promiseRepository.update(

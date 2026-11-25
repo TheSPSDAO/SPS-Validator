@@ -16,6 +16,7 @@ import {
 import { SUPPORTED_TOKENS } from '../../features/tokens';
 import { stake_tokens_multi } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class StakeTokensMultiAction extends AdminAction<typeof stake_tokens_multi.actionSchema> {
     private readonly stakedToken?: token;
@@ -27,8 +28,9 @@ export class StakeTokensMultiAction extends AdminAction<typeof stake_tokens_mult
         private readonly stakingRewardsRepository: StakingRewardsRepository,
         private readonly balanceRepository: BalanceRepository,
         private readonly validatorVoteRepository: ValidatorVoteRepository,
+        private readonly transitionManager: TransitionManager,
     ) {
-        super(adminMembership, stake_tokens_multi, op, data, index);
+        super(adminMembership, stake_tokens_multi.forOperation(op, transitionManager), op, data, index);
         this.stakedToken = TokenSupport.stake(SUPPORTED_TOKENS, this.params.token);
     }
 
@@ -60,18 +62,27 @@ export class StakeTokensMultiAction extends AdminAction<typeof stake_tokens_mult
         }, {} as Record<string, number>);
 
         const isAdmin = await this.adminMembership.isAdmin(this.op.account);
+        if (!this.op.active_auth && this.transitionManager.isTransitioned('validator_security_fixes', this.op.block_num)) {
+            throw new ValidationError('Active key is required when staking from system accounts.', this, ErrorType.ActiveKeyRequired);
+        }
         // check that the accounts have enough tokens
         for (const [from, qty] of Object.entries(groupedTransfers)) {
             if (this.op.block_num > 105721365 && isSystemAccount(from) && !isAdmin) {
                 throw new ValidationError('Cannot stake from system account as non admin', this, ErrorType.AdminOnly);
             }
 
+            if (from.length > 50) {
+                throw new ValidationError('Staking account exceeds the database limit of 50 characters.', this, ErrorType.InvalidAccountLength);
+            }
             const balance = await this.balanceRepository.getBalance(from, this.params.token, trx);
             if (balance < qty) {
                 throw new ValidationError('Cannot stake more than the currently available liquid token balance.', this, ErrorType.InsufficientBalance);
             }
         }
 
+        if (this.params.to_player.length > 50) {
+            throw new ValidationError('Staking recipient exceeds the database limit of 50 characters.', this, ErrorType.InvalidAccountLength);
+        }
         return true;
     }
 
@@ -98,5 +109,5 @@ export class StakeTokensMultiAction extends AdminAction<typeof stake_tokens_mult
     }
 }
 
-const Builder = MakeActionFactory(StakeTokensMultiAction, AdminMembership, StakingRewardsRepository, BalanceRepository, ValidatorVoteRepository);
+const Builder = MakeActionFactory(StakeTokensMultiAction, AdminMembership, StakingRewardsRepository, BalanceRepository, ValidatorVoteRepository, TransitionManager);
 export const Router = MakeRouter(stake_tokens_multi.action_name, Builder);
