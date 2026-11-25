@@ -687,13 +687,34 @@ describe('delegation_offer parameter validation', () => {
 describe('delegation_offer create and fulfill', () => {
     const getBlockAfterTransition = () => transitionPoints.transition_points.delegation_offer_block + 10;
 
+    test.dbOnly('preserves the stored expiration of a legacy numeric-string rental before the security transition', async () => {
+        const blockNum = transitionPoints.transition_points.validator_security_fixes - 1;
+        const id = 'legacy-offer';
+        const rentalId = '\u{1F680}'.repeat(100);
+        await fixture.testHelper.setStaked(lender, 1000);
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            lender,
+            { type: 'delegation_offer', controllers: [controller], params: { token: TOKENS.SPSP, qty: 500, lender, price: 1 } },
+            { block_num: blockNum - 1, transaction: id },
+        );
+        await fixture.opsHelper.processOp(
+            'fulfill_promise',
+            controller,
+            { id, type: 'delegation_offer', metadata: { borrower, qty: 500, rental_id: rentalId, expiration_blocks: '3' } },
+            { block_num: blockNum },
+        );
+        // The original code added the uncast string to the height before PostgreSQL converted it to an integer.
+        expect(await fixture.testHelper.getRentalDelegation(rentalId)).toMatchObject({ expiration_blocks: 3, expiration_block: Number(`${blockNum}3`) });
+    });
+
     test.dbOnly.each([
-        ['oversized rental ID', { rental_id: 'r'.repeat(101), expiration_blocks: 100000 }],
+        ['oversized rental ID', { rental_id: '\u{1F680}'.repeat(101), expiration_blocks: 100000 }],
         ['duration integer overflow', { rental_id: 'invalid-rental', expiration_blocks: 2147483648 }],
         ['expiration block integer overflow', { rental_id: 'invalid-rental', expiration_blocks: 2147483647 }],
-        ['numeric string duration', { rental_id: 'invalid-rental', expiration_blocks: '100000' }],
+        ['numeric string duration', { rental_id: 'invalid-rental', expiration_blocks: '3' }],
     ])('rejects %s and processes a valid fulfillment in the next block', async (_label, metadata) => {
-        const blockNum = getBlockAfterTransition();
+        const blockNum = transitionPoints.transition_points.validator_security_fixes - 1;
         const txId = 'tx-bounded-rental';
         await fixture.testHelper.setStaked(lender, 1000);
         await fixture.opsHelper.processOp(
@@ -761,7 +782,7 @@ describe('delegation_offer create and fulfill', () => {
         expect((await fixture.testHelper.getDummyToken('$DELEGATION_PROMISES', TOKENS.SPSP_IN))?.balance).toBe(100);
         expect((await fixture.testHelper.getDummyToken(borrower, TOKENS.SPSP_IN))?.balance ?? 0).toBe(0);
 
-        const rentalId = 'r'.repeat(100);
+        const rentalId = '\u{1F680}'.repeat(100);
         const nextBlock = blockNum + 2;
         await processFulfillmentBlock(nextBlock, 'tx-valid-rental', { rental_id: rentalId, expiration_blocks: 2147483647 - nextBlock }, invalidBlock.block_hash);
 

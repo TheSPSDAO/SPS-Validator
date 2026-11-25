@@ -73,7 +73,7 @@ export class PriceFeedPlugin implements Plugin, Prime {
             return;
         }
 
-        const isTopValidator = await this.validatorRepository.isTopValidator(config.validator_account, this.validatorWatch.validator.num_top_validators);
+        const isTopValidator = await this.validatorRepository.isTopValidator(config.validator_account, this.validatorWatch.validator.num_top_validators, undefined, blockNumber);
         if (!isTopValidator) {
             log('Not a top validator. Not sending price.', LogLevel.Debug);
             return;

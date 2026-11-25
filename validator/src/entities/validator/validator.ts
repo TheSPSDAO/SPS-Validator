@@ -115,8 +115,18 @@ export class ValidatorRepository extends BaseRepository {
         return [new EventLog(EventTypes.UPDATE, this, ValidatorRepository.into(record, this.validatorEntryVersion(action.op.block_num)))];
     }
 
-    public async getValidators(params?: GetValidatorsParams, trx?: Trx) {
-        let q = this.query(Validator_, trx).orderBy('total_votes', 'desc').orderBy('account_name');
+    protected useCanonicalRanking(_blockNum: number): boolean {
+        return false;
+    }
+
+    private rankedValidators(orderAt: number | 'canonical' | undefined, trx?: Trx) {
+        const canonical = orderAt === 'canonical' || (orderAt !== undefined && this.useCanonicalRanking(orderAt));
+        const q = this.query(Validator_, trx).orderBy('total_votes', 'desc');
+        return canonical ? q.useKnexQueryBuilder((qb) => qb.orderByRaw('?? COLLATE "C" ASC', ['account_name'])) : q.orderBy('account_name');
+    }
+
+    public async getValidators(params?: GetValidatorsParams, trx?: Trx, orderAt?: number | 'canonical') {
+        let q = this.rankedValidators(orderAt, trx);
         let countQuery = this.query(Validator_, trx);
 
         if (params?.is_active !== undefined) {
@@ -155,12 +165,10 @@ export class ValidatorRepository extends BaseRepository {
         };
     }
 
-    public async isTopValidator(account_name: string, num_top_validators: number, trx?: Trx) {
-        const validators = await this.query(Validator_, trx)
+    public async isTopValidator(account_name: string, num_top_validators: number, trx?: Trx, blockNum?: number) {
+        const validators = await this.rankedValidators(blockNum, trx)
             .where('is_active', true)
             .where('total_votes', '>', 0 as unknown as string)
-            .orderBy('total_votes', 'desc')
-            .orderBy('account_name')
             .limit(num_top_validators)
             .select('account_name')
             .getMany();
@@ -179,11 +187,9 @@ export class ValidatorRepository extends BaseRepository {
             return null;
         }
 
-        const validators = await this.query(Validator_, trx)
+        const validators = await this.rankedValidators(block.block_num, trx)
             .where('is_active', true)
             .where('total_votes', '>', 0 as unknown as string)
-            .orderBy('total_votes', 'desc')
-            .orderBy('account_name')
             .getMany();
         const valid_validators = validators.map((v) => ValidatorRepository.into(v, this.validatorEntryVersion(block.block_num)));
 

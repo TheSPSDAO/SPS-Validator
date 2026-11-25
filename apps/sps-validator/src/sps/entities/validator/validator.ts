@@ -15,4 +15,8 @@ export class SpsValidatorRepository extends ValidatorRepository {
     protected validatorEntryVersion(block_num: number) {
         return this.transitionManager.isTransitioned('adjust_token_distribution_strategy', block_num) ? 'v2' : 'v1';
     }
+
+    protected override useCanonicalRanking(blockNum: number) {
+        return this.transitionManager.isTransitioned('validator_security_fixes', blockNum);
+    }
 }

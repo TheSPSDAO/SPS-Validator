@@ -223,7 +223,7 @@ export class TopPriceFeedWrapper implements PriceFeedProducer {
         if (!this.switchedOver(pe)) {
             return this.source.addPriceEntry(pe, trx);
         } else {
-            const top = await this.getTopValidators(trx);
+            const top = await this.getTopValidators(pe.block_num, trx);
             if (top.some((ve) => ve.account_name === pe.validator)) {
                 return this.source.addPriceEntry(pe, trx);
             } else {
@@ -240,10 +240,10 @@ export class TopPriceFeedWrapper implements PriceFeedProducer {
         return pe.block_num >= startBlock;
     }
 
-    private async getTopValidators(trx?: Trx) {
+    private async getTopValidators(blockNum: number, trx?: Trx) {
         const limit = this.watcher.validator?.num_top_validators;
         if (limit) {
-            const { validators } = await this.validatorRepository.getValidators({ limit, is_active: true }, trx);
+            const { validators } = await this.validatorRepository.getValidators({ limit, is_active: true }, trx, blockNum);
             return validators;
         } else {
             return [];

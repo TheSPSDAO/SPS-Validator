@@ -7,6 +7,7 @@ import {
 } from '@steem-monsters/splinterlands-validator';
 import { inject, injectable } from 'tsyringe';
 import { SpsConfigLoader } from '../../config';
+import { TransitionManager } from '../transition';
 
 @injectable()
 export class SpsDelegationOfferPromiseHandler extends DelegationOfferPromiseHandler {
@@ -15,9 +16,11 @@ export class SpsDelegationOfferPromiseHandler extends DelegationOfferPromiseHand
         @inject(RentalDelegationRepository) rentalDelegationRepository: RentalDelegationRepository,
         @inject(PromiseRepository) promiseRepository: PromiseRepository,
         @inject(SpsConfigLoader) configLoader: SpsConfigLoader,
+        @inject(TransitionManager) transitions: TransitionManager,
     ) {
         const opts: DelegationOfferPromiseHandlerOpts = {
             delegation_promise_account: '$DELEGATION_PROMISES',
+            useStrictRentalMetadata: (blockNum) => transitions.isTransitioned('validator_security_fixes', blockNum),
         };
         super(opts, delegationManager, rentalDelegationRepository, promiseRepository, configLoader);
     }

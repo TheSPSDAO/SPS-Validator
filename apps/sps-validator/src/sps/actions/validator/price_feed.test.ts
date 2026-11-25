@@ -2,7 +2,8 @@ import { emoji_payload, garbage_payload } from '../../../__tests__/db-helpers';
 import { Fixture as BaseFixture } from '../../../__tests__/action-fixture';
 import { inject, injectable } from 'tsyringe';
 import { container } from '../../../__tests__/test-composition-root';
-import { BlockEntity, ConfigEntity, PriceFeedConsumer } from '@steem-monsters/splinterlands-validator';
+import { BlockEntity, ConfigEntity, PriceFeedConsumer, ValidatorRepository } from '@steem-monsters/splinterlands-validator';
+import seedrandom from 'seedrandom';
 import { SpsConfigLoader } from '../../config';
 import { TransitionManager } from '../../features/transition';
 
@@ -158,6 +159,41 @@ test.dbOnly('Not top validator price_feed', async () => {
     );
     const result = await fixture.testHelper.lookupPriceFeedRecord('steemmonsters', 'SPS');
     expect(result).toBeNull();
+});
+
+test.dbOnly('tied validators switch from database collation to byte order for election, quote admission and quorum', async () => {
+    const activation = fixture.transitionManager.transitionPoints.validator_security_fixes;
+    // Ignore punctuation for the legacy order (abca before abc-zzz), unlike COLLATE "C".
+    await fixture.knex.raw(`CREATE COLLATION review_ignore_punctuation (provider = icu, locale = 'und-u-ka-shifted')`);
+    await fixture.knex.raw('ALTER TABLE validators ALTER COLUMN account_name TYPE varchar(20) COLLATE review_ignore_punctuation');
+    await fixture.handle.query(ConfigEntity).where('group_name', 'validator').whereIn('name', ['num_top_validators', 'min_validators']).updateItem({ value: '3' });
+    await fixture.loader.load();
+    for (const [account, votes] of [
+        ['alpha', 3],
+        ['bravo', 2],
+        ['abc-zzz', 1],
+        ['abca', 1],
+    ] as const) {
+        await fixture.testHelper.insertDummyValidator(account, true, votes);
+    }
+
+    const repo = container.resolve(ValidatorRepository);
+    const time = new Date();
+    const submit = (account: string, price: number, block_num: number) =>
+        fixture.opsHelper.processOp('price_feed', account, { updates: [{ token: 'SPS', price }] }, { block_num, block_time: time });
+    for (const [block_num, expected] of [
+        [activation - 1, 'abca'],
+        [activation, 'abc-zzz'],
+    ] as const) {
+        expect(await repo.isTopValidator(expected, 3, undefined, block_num)).toBe(true);
+        expect((await repo.getBlockValidator({ block_num, prng: seedrandom('abc') }))?.account_name).toBe(expected);
+        await submit('abc-zzz', 3, block_num);
+        const entry = await fixture.testHelper.lookupPriceFeedRecord('abc-zzz', 'SPS');
+        expect(entry?.block_num ?? null).toBe(block_num < activation ? null : activation);
+    }
+    await submit('alpha', 1, activation);
+    await submit('bravo', 2, activation);
+    await expect(fixture.consumer.getPriceAtPoint('SPS', time, undefined, activation)).resolves.toBe(2);
 });
 
 test.dbOnly('Rejects an overflowing update before writing any price-feed updates after activation', async () => {

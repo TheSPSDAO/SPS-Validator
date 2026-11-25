@@ -36,6 +36,7 @@ export const DelegationRentalWatch: unique symbol = Symbol('DelegationRentalWatc
 
 export type DelegationOfferPromiseHandlerOpts = {
     delegation_promise_account: string;
+    useStrictRentalMetadata?: (blockNum: number) => boolean;
     /**
      * Default qty_divisor if config watch is not provided or doesn't have a value.
      */
@@ -76,10 +77,19 @@ const MAX_RENTAL_BLOCK = 2_147_483_647;
  * - qty: the amount of the offer to fill (supports partial fills)
  * - expiration_blocks: a positive integer duration; both it and the resulting expiration_block must fit a PostgreSQL INTEGER
  */
-const delegation_offer_fulfill_metadata_schema = object({
+const legacy_fulfill_metadata_schema = object({
     borrower: hiveAccount.required(),
-    rental_id: string().strict().required().max(100),
+    rental_id: string().strict().required(),
     qty: qty.positive(),
+    expiration_blocks: number().positive().integer().required(),
+});
+
+const delegation_offer_fulfill_metadata_schema = legacy_fulfill_metadata_schema.shape({
+    // PostgreSQL varchar counts Unicode code points, not UTF-16 code units.
+    rental_id: string()
+        .strict()
+        .required()
+        .test('rental-id-length', 'Rental ID exceeds 100 characters.', (id) => id !== undefined && Array.from(id).length <= 100),
     expiration_blocks: number().strict().positive().integer().max(MAX_RENTAL_BLOCK).required(),
 });
 
@@ -249,11 +259,14 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
             return Result.Err(new ValidationError('Invalid delegation offer promise parameters.', action, ErrorType.InvalidPromiseParams));
         }
 
-        const metadataValid = delegation_offer_fulfill_metadata_schema.isValidSync(request.metadata);
-        if (!metadataValid) {
+        const strict = this.opts.useStrictRentalMetadata?.(action.op.block_num) ?? true;
+        const schema = strict ? delegation_offer_fulfill_metadata_schema : legacy_fulfill_metadata_schema;
+        if (!schema.isValidSync(request.metadata)) {
             return Result.Err(
                 new ValidationError(
-                    'Invalid delegation offer fulfill metadata. Must include valid borrower, rental_id, qty, and expiration_blocks.',
+                    strict
+                        ? 'Invalid delegation offer fulfill metadata. Must include valid borrower, rental_id, qty, and expiration_blocks.'
+                        : 'Invalid delegation offer fulfill metadata. Must include borrower, rental_id, and qty.',
                     action,
                     ErrorType.InvalidPromiseParams,
                 ),
@@ -264,7 +277,7 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
         const metadata = request.metadata as DelegationOfferFulfillMetadata;
         const qtyRemaining = params.qty_remaining ?? params.qty;
 
-        if (metadata.expiration_blocks > MAX_RENTAL_BLOCK - action.op.block_num) {
+        if (strict && metadata.expiration_blocks > MAX_RENTAL_BLOCK - action.op.block_num) {
             return Result.Err(new ValidationError('Rental expiration block exceeds the maximum supported block number.', action, ErrorType.InvalidPromiseParams));
         }
 

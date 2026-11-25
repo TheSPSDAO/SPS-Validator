@@ -48,7 +48,7 @@ export class SpsPriceFeed extends RawPriceFeed {
                 if (!limit) {
                     return new Set<string>();
                 }
-                const { validators } = await validatorRepository.getValidators({ limit, is_active: true }, trx);
+                const { validators } = await validatorRepository.getValidators({ limit, is_active: true }, trx, 'canonical');
                 return new Set(validators.map(({ account_name }) => account_name));
             },
         });
