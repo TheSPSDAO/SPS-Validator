@@ -62,7 +62,9 @@ jobs:
                   labels: ${{ steps.meta.outputs.labels }}
                   push: true
 
+            # Attestations for private repositories require GitHub Enterprise Cloud
             - name: Generate artifact attestation
+              if: ${{ !github.event.repository.private }}
               uses: actions/attest-build-provenance@v2
               with:
                   subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.image.image }}
