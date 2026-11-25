@@ -24,8 +24,15 @@ import { inject, injectable } from 'tsyringe';
  * Requires a promise ID to be provided.
  */
 export class LegacyCreatePromiseAction extends AdminAction<typeof create_promise_legacy.actionSchema> {
-    constructor(op: OperationData, data: unknown, index: number, private readonly promiseManager: PromiseManager, adminMembership: AdminMembership) {
-        super(adminMembership, create_promise_legacy, op, data, index);
+    constructor(
+        op: OperationData,
+        data: unknown,
+        index: number,
+        private readonly promiseManager: PromiseManager,
+        adminMembership: AdminMembership,
+        transitions: TransitionManager,
+    ) {
+        super(adminMembership, create_promise_legacy.forOperation(op, transitions), op, data, index);
     }
 
     override async validate(trx?: Trx | undefined): Promise<boolean> {
@@ -74,8 +81,8 @@ export class LegacyCreatePromiseAction extends AdminAction<typeof create_promise
  * Non-admins can create promises for certain types (e.g., delegation_offer).
  */
 export class CreatePromiseAction extends Action<typeof create_promise.actionSchema> {
-    constructor(op: OperationData, data: unknown, index: number, private readonly promiseManager: PromiseManager) {
-        super(create_promise, op, data, index);
+    constructor(op: OperationData, data: unknown, index: number, private readonly promiseManager: PromiseManager, transitions: TransitionManager) {
+        super(create_promise.forOperation(op, transitions), op, data, index);
     }
 
     override async validate(trx?: Trx | undefined): Promise<boolean> {
@@ -113,8 +120,8 @@ export class CreatePromiseAction extends Action<typeof create_promise.actionSche
     }
 }
 
-const LegacyBuilder = MakeActionFactory(LegacyCreatePromiseAction, PromiseManager, AdminMembership);
-const NewBuilder = MakeActionFactory(CreatePromiseAction, PromiseManager);
+const LegacyBuilder = MakeActionFactory(LegacyCreatePromiseAction, PromiseManager, AdminMembership, TransitionManager);
+const NewBuilder = MakeActionFactory(CreatePromiseAction, PromiseManager, TransitionManager);
 
 @injectable()
 export class Router extends ActionRouter<LegacyCreatePromiseAction | CreatePromiseAction> {

@@ -116,5 +116,5 @@ export interface BalanceGetter<T = void> {
 }
 
 export interface PriceConsumer<T = void> {
-    getPriceAtPoint(token: string, time: Date, cookie?: T): Promise<number | undefined>;
+    getPriceAtPoint(token: string, time: Date, cookie?: T, blockNum?: number): Promise<number | undefined>;
 }

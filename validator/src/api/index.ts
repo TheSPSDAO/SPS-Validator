@@ -24,6 +24,19 @@ type ApiOptions = {
     version: string;
 };
 
+const MAX_TOKEN_BALANCE_LIMIT = 100;
+
+function parseNonNegativeIntegerQuery(value: unknown, fallback: number, maximum?: number): number | null {
+    if (value === undefined) {
+        return fallback;
+    }
+    if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+
+    const parsed = Number(value);
+    if (maximum !== undefined) return Math.min(parsed, maximum);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
 // @ts-expect-error
 BigInt.prototype.toJSON = function () {
     return this.toString();
@@ -461,8 +474,12 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
             const token = req.params.token;
             const trxStarter = req.resolver.resolve(TransactionStarter);
             const Balance = req.resolver.resolve(BalanceRepository);
-            const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : undefined;
-            const skip = typeof req.query.skip === 'string' ? parseInt(req.query.skip, 10) : undefined;
+            const limit = parseNonNegativeIntegerQuery(req.query.limit, MAX_TOKEN_BALANCE_LIMIT, MAX_TOKEN_BALANCE_LIMIT);
+            const skip = parseNonNegativeIntegerQuery(req.query.skip, 0);
+            if (limit === null || skip === null) {
+                res.status(400).json({ error: 'limit and skip must be non-negative integers' });
+                return;
+            }
             const systemAccounts = typeof req.query.systemAccounts === 'string' ? req.query.systemAccounts.toLowerCase() === 'true' : false;
             await trxStarter.withTransaction(TransactionMode.Reporting, async (trx?: Trx) => {
                 res.json(
@@ -491,8 +508,12 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
                 return;
             }
 
-            const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : undefined;
-            const skip = typeof req.query.skip === 'string' ? parseInt(req.query.skip, 10) : undefined;
+            const limit = parseNonNegativeIntegerQuery(req.query.limit, MAX_TOKEN_BALANCE_LIMIT, MAX_TOKEN_BALANCE_LIMIT);
+            const skip = parseNonNegativeIntegerQuery(req.query.skip, 0);
+            if (limit === null || skip === null) {
+                res.status(400).json({ error: 'limit and skip must be non-negative integers' });
+                return;
+            }
             const systemAccounts = typeof req.query.systemAccounts === 'string' ? req.query.systemAccounts.toLowerCase() === 'true' : false;
             const trxStarter = req.resolver.resolve(TransactionStarter);
             const Balance = req.resolver.resolve(BalanceRepository);

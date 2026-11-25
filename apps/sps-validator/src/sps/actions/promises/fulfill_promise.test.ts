@@ -2,6 +2,7 @@ import { emoji_payload, garbage_payload } from '../../../__tests__/db-helpers';
 import { Fixture } from '../../../__tests__/action-fixture';
 import { container } from '../../../__tests__/test-composition-root';
 import { TOKENS } from '../../features/tokens';
+import { TransitionCfg } from '../../features/transition';
 
 const fixture = container.resolve(Fixture);
 
@@ -105,7 +106,7 @@ beforeEach(async () => {
     await fixture.testHelper.setDelegatedIn('$DELEGATION_PROMISES', 100);
     await fixture.testHelper.setDelegatedOut(delegator, 100);
     await fixture.testHelper.setDelegatedIn(delegation_to, 0);
-    await fixture.testHelper.setStaked(delegator, 200);
+    await fixture.testHelper.setStaked(delegator, 201);
 
     await fixture.loader.load();
 });
@@ -198,6 +199,46 @@ test.dbOnly('fulfill_promise on open promise succeeds.', async () => {
     // should not have the tokens yet
     const delegationToSpsIn = await fixture.testHelper.getDummyToken(delegation_to, TOKENS.SPSP_IN);
     expect(delegationToSpsIn?.balance).toBe(0);
+});
+
+test.dbOnly.each([
+    ['single', false],
+    ['single', true],
+    ['multi', false],
+    ['multi', true],
+] as const)('legacy subprecision delegation promise: %s fulfillment after transition = %s', async (mode, afterTransition) => {
+    const dustId = 'legacy-dust';
+    await fixture.testHelper.insertPromise({
+        type: 'delegation',
+        ext_id: dustId,
+        controllers: [promise_creator],
+        status: 'open',
+        params: { qty: 0.0006, token: 'SPSP', to: delegation_to },
+        fulfill_timeout_seconds: 60_000,
+        fulfilled_at: null,
+        fulfilled_by: null,
+        fulfilled_expiration: null,
+        created_date: new Date(),
+        updated_date: new Date(),
+    });
+
+    const config = container.resolve<TransitionCfg>(TransitionCfg);
+    const originalPoints = config.transition_points;
+    const activation = originalPoints.delegation_offer_block - 10;
+    config.transition_points = { ...originalPoints, validator_security_fixes: activation };
+    try {
+        const block_num = activation + (afterTransition ? 0 : -1);
+        if (mode === 'single') {
+            await fixture.opsHelper.processOp('fulfill_promise', delegator, { type: 'delegation', id: dustId }, { block_num });
+        } else {
+            await fixture.opsHelper.processOp('fulfill_promise_multi', delegator, { type: 'delegation', ids: [open_promise_id, dustId] }, { block_num });
+            expect((await fixture.testHelper.getPromise('delegation', open_promise_id))?.status).toBe(afterTransition ? 'open' : 'fulfilled');
+        }
+
+        expect((await fixture.testHelper.getPromise('delegation', dustId))?.status).toBe(afterTransition ? 'open' : 'fulfilled');
+    } finally {
+        config.transition_points = originalPoints;
+    }
 });
 
 test.dbOnly('fulfill_promise on cancelled promise fails.', async () => {

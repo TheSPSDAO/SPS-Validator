@@ -37,8 +37,13 @@ ensure_migrations() {
     sqitch/sqitch deploy --set "APP_USER=${POSTGRES_USER:-postgres}" --set "APP_SCHEMA=${POSTGRES_SCHEMA:-public}" --set "DB_BLOCK_RETENTION="
 }
 
+# Run pg_dump inside the pg container so its version matches the server; a newer host
+# pg_dump emits settings (e.g. transaction_timeout) that the test database rejects.
 dump_structure() {
-    PGPASSWORD="${PGPASSWORD}" npm run --prefix "${VALIDATOR_DIR}" dump-structure
+    DOCKER_NAME=$DOCKER_COMPOSE_NAME docker compose -f "${COMPOSE_FILE}" exec -T \
+      -e PGPASSWORD="${PGPASSWORD}" -e POSTGRES_HOST=localhost pg \
+      bash -s < "${SCRIPT_DIR}/create-structural-dump.sh" \
+      > "${VALIDATOR_DIR}/apps/sps-validator/src/__tests__/structure.sql"
 }
 
 warn_customized_network

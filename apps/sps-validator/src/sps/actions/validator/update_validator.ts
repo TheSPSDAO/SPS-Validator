@@ -27,6 +27,10 @@ export class UpdateValidatorAction extends Action<typeof update_validator.action
                 throw new ValidationError('reward_account cannot be the same as the validator account', this, ErrorType.DuplicateAccount);
             }
         }
+        // PostgreSQL ignores trailing spaces when enforcing varchar limits.
+        if (this.params.post_url && Array.from(this.params.post_url.replace(/ +$/, '')).length > 1024) {
+            throw new ValidationError('post_url exceeds the database limit of 1024 characters.', this, ErrorType.InvalidValidatorUrl);
+        }
         return true;
     }
 

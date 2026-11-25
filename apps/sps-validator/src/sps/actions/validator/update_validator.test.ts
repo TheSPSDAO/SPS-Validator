@@ -62,8 +62,26 @@ test.dbOnly('Non-string post_url does not crash', async () => {
         is_active: true,
         post_url: 12,
     });
+
     const validator = await fixture.Validator.lookup('steemmonsters7', 0);
     expect(validator).toBeFalsy();
+});
+
+test.dbOnly('Oversized post_url is rejected without stopping the block', async () => {
+    await fixture.opsHelper.processOp('update_validator', 'steemmonsters7', {
+        is_active: true,
+        post_url: 'x'.repeat(1025),
+    });
+    expect(await fixture.Validator.lookup('steemmonsters7', 0)).toBeFalsy();
+});
+
+test.dbOnly('Post URL limit counts Unicode characters and permits trailing spaces', async () => {
+    const url = '😀'.repeat(1024);
+    await fixture.opsHelper.processOp('update_validator', 'steemmonsters7', {
+        is_active: true,
+        post_url: url + ' ',
+    });
+    expect((await fixture.Validator.lookup('steemmonsters7', 0))?.post_url).toBe(url);
 });
 
 test.dbOnly('Inserting new validator works', async () => {

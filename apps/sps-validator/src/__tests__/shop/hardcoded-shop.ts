@@ -10,6 +10,7 @@ import niceSale from './bonus.json';
 import { inject, singleton } from 'tsyringe';
 import { BalanceRepository, LastBlockCache, PriceFeedConsumer, Shop, ShopWatch, Trx } from '@steem-monsters/splinterlands-validator';
 import { ValidatorShop } from '../../sps/utilities/validator-shop';
+import { TransitionManager } from '../../sps/features/transition';
 
 @singleton()
 export class HardcodedValidatorShop extends ValidatorShop {
@@ -18,8 +19,9 @@ export class HardcodedValidatorShop extends ValidatorShop {
         @inject(BalanceRepository) balanceRepository: BalanceRepository,
         @inject(PriceFeedConsumer) consumer: PriceFeedConsumer,
         @inject(ShopWatch) watcher: ShopWatch,
+        @inject(TransitionManager) transitionManager: TransitionManager,
     ) {
-        super(lastBlockCache, balanceRepository, consumer, watcher);
+        super(lastBlockCache, balanceRepository, consumer, watcher, transitionManager);
         this.reset();
     }
 

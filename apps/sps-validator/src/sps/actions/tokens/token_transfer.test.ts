@@ -44,6 +44,19 @@ test.dbOnly('Simple token_transfer.', async () => {
     expect([balance1?.balance, balance2?.balance]).toStrictEqual([90, 10]);
 });
 
+test.dbOnly('Subprecision token_transfer does not alter balances.', async () => {
+    await fixture.testHelper.setDummyToken('steemmonsters', 1);
+    await fixture.testHelper.setDummyToken('steemmonsters2', 1);
+    await fixture.opsHelper.processOp('token_transfer', 'steemmonsters', {
+        token: TOKENS.SPS,
+        qty: 0.0005,
+        to: 'steemmonsters2',
+    });
+    const sender = await fixture.testHelper.getDummyToken('steemmonsters');
+    const recipient = await fixture.testHelper.getDummyToken('steemmonsters2');
+    expect([sender?.balance, recipient?.balance]).toStrictEqual([1, 1]);
+});
+
 test.dbOnly('Unsupported token_transfer is ignored.', async () => {
     await fixture.testHelper.setDummyToken('steemmonsters', 100);
     await fixture.testHelper.setHiveAccount('steemmonsters2');

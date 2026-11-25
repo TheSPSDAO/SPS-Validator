@@ -34,7 +34,12 @@ export type TokenUnstakingStatic = {
 export class TokenUnstakingRepository extends BaseRepository implements TokenUnstakingStatic {
     public readonly table = getTableName(TokenUnstakingEntity);
 
-    constructor(handle: Handle, private readonly watcher: UnstakingWatch, private readonly cfg: PrefixOpts) {
+    constructor(
+        handle: Handle,
+        private readonly watcher: UnstakingWatch,
+        private readonly cfg: PrefixOpts,
+        private readonly useExactUnstaking: (blockNum: number) => boolean = () => false,
+    ) {
         super(handle);
     }
 
@@ -58,7 +63,45 @@ export class TokenUnstakingRepository extends BaseRepository implements TokenUns
         };
     }
 
-    private static unstake_amount(entry: TokenUnstakingEntry): EnrichedTokenUnstakingEntry {
+    private static installment(entry: TokenUnstakingEntry): number {
+        const elapsedMs = entry.next_unstake_date.getTime() - entry.unstake_start_date.getTime();
+        return Math.max(1, Math.min(entry.unstaking_periods, Math.floor(elapsedMs / (entry.unstaking_interval_seconds * 1000))));
+    }
+
+    private static targetUnits(total: number, periods: number, installment: number): number {
+        return Math.floor(total / periods) * installment + Math.floor(((total % periods) * installment) / periods);
+    }
+
+    private static nextPayableDate(entry: TokenUnstakingEntry): Date {
+        const total = Math.round(entry.total_qty * 1000);
+        const paid = Math.round(entry.total_unstaked * 1000);
+        const current = TokenUnstakingRepository.installment(entry);
+        let next = current;
+        let end = entry.unstaking_periods;
+        // Find the next installment with an unpaid cumulative entitlement.
+        while (next < end) {
+            const mid = Math.floor((next + end) / 2);
+            if (TokenUnstakingRepository.targetUnits(total, entry.unstaking_periods, mid) > paid) {
+                end = mid;
+            } else {
+                next = mid + 1;
+            }
+        }
+        return new Date(entry.next_unstake_date.getTime() + (next - current) * entry.unstaking_interval_seconds * 1000);
+    }
+
+    private static unstake_amount(entry: TokenUnstakingEntry, exact: boolean): EnrichedTokenUnstakingEntry {
+        if (exact) {
+            entry = { ...entry, next_unstake_date: TokenUnstakingRepository.nextPayableDate(entry) };
+            const total = Math.round(entry.total_qty * 1000);
+            const paid = Math.round(entry.total_unstaked * 1000);
+            const periods = entry.unstaking_periods;
+            const installment = TokenUnstakingRepository.installment(entry);
+            // Compare cumulative payouts in thousandth-token units.
+            const target = TokenUnstakingRepository.targetUnits(total, periods, installment);
+            return { ...entry, unstake_amount: Math.max(0, target - paid) / 1000 };
+        }
+
         // Calculate the total amount remaining to be unstaked
         const unstake_amount_remaining = +(entry.total_qty - entry.total_unstaked).toFixed(3);
         // Calculate the amount that should be unstaked each period
@@ -114,22 +157,28 @@ export class TokenUnstakingRepository extends BaseRepository implements TokenUns
         }
     }
 
-    async update(entry: EnrichedTokenUnstakingEntry, trx?: Trx): Promise<EventLog> {
-        //const unstake_amount = //TokenUnstakingRepository.unstake_amount(entry);
+    async update(entry: EnrichedTokenUnstakingEntry, trx?: Trx, exact = false): Promise<EventLog> {
+        const totalUnstaked = exact ? (Math.round(entry.total_unstaked * 1000) + Math.round(entry.unstake_amount * 1000)) / 1000 : entry.total_unstaked + entry.unstake_amount;
+        const nextEntry = { ...entry, total_unstaked: totalUnstaked, next_unstake_date: new Date(entry.next_unstake_date.getTime() + entry.unstaking_interval_seconds * 1000) };
         let update: any = {
-            total_unstaked: entry.total_unstaked + entry.unstake_amount,
-            next_unstake_date: new Date(entry.next_unstake_date.getTime() + entry.unstaking_interval_seconds * 1000),
+            total_unstaked: totalUnstaked,
+            next_unstake_date: exact ? TokenUnstakingRepository.nextPayableDate(nextEntry) : nextEntry.next_unstake_date,
         };
 
         // Check if the unstaking is completed
-        if (entry.total_unstaked + entry.unstake_amount + 0.01 >= entry.total_qty) {
+        if (exact ? TokenUnstakingRepository.installment(entry) >= entry.unstaking_periods && totalUnstaked >= entry.total_qty : totalUnstaked + 0.01 >= entry.total_qty) {
             update = {
                 is_active: false,
-                total_unstaked: entry.total_unstaked + entry.unstake_amount,
+                total_unstaked: totalUnstaked,
             };
         }
 
         const record = await this.query(TokenUnstakingEntity, trx).where('unstake_tx', entry.unstake_tx).updateItemWithReturning(update);
+        return new EventLog(EventTypes.UPDATE, TokenUnstakingEntity, record);
+    }
+
+    private async reschedule(unstakeTx: string, nextDate: Date, trx?: Trx): Promise<EventLog> {
+        const record = await this.query(TokenUnstakingEntity, trx).where('unstake_tx', unstakeTx).updateItemWithReturning({ next_unstake_date: nextDate });
         return new EventLog(EventTypes.UPDATE, TokenUnstakingEntity, record);
     }
 
@@ -143,8 +192,11 @@ export class TokenUnstakingRepository extends BaseRepository implements TokenUns
             .getMany();
 
         // Create and return an array of Operations for each token unstaking record to be processed
-        return unstaking_records.map((unstaking_record) => {
-            return [
+        const exact = this.useExactUnstaking(block.block_num);
+        const operations: ProcessResult[] = [];
+        for (const unstaking_record of unstaking_records) {
+            const params = this.bindInstallment(unstaking_record, exact, block.block_time);
+            operations.push([
                 'custom_json',
                 {
                     required_auths: [unstaking_record.player],
@@ -152,23 +204,35 @@ export class TokenUnstakingRepository extends BaseRepository implements TokenUns
                     id: this.cfg.custom_json_id,
                     json: {
                         action: 'token_unstaking',
-                        params: this.boundParams(unstaking_record),
+                        params,
                     },
                 },
-            ];
-        });
+            ]);
+        }
+        return operations;
     }
 
     private readonly boundFn = this.update.bind(this);
 
-    // TODO: This needs to be thought over
-    public boundParams(row: TokenUnstakingEntity) {
+    public boundParams(row: TokenUnstakingEntity, blockNum?: number) {
+        return this.bindInstallment(row, blockNum !== undefined && this.useExactUnstaking(blockNum));
+    }
+
+    private bindInstallment(row: TokenUnstakingEntity, exact: boolean, blockTime?: Date) {
         const boundFn = this.boundFn;
-        const entry = TokenUnstakingRepository.unstake_amount(TokenUnstakingRepository.into(row));
+        const original = TokenUnstakingRepository.into(row);
+        const entry = TokenUnstakingRepository.unstake_amount(original, exact);
+        if (exact && blockTime && entry.next_unstake_date >= blockTime) {
+            return {
+                ...original,
+                unstake_amount: 0,
+                update: (trx?: Trx) => this.reschedule(entry.unstake_tx, entry.next_unstake_date, trx),
+            };
+        }
         return {
             ...entry,
             update: (trx?: Trx) => {
-                return boundFn(entry, trx);
+                return boundFn(entry, trx, exact);
             },
         };
     }

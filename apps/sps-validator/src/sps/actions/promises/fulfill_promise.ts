@@ -2,10 +2,11 @@ import { Result } from '@steem-monsters/lib-monad';
 import { OperationData, PromiseManager, Action, EventLog, Trx } from '@steem-monsters/splinterlands-validator';
 import { fulfill_promise } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class FulfillPromiseAction extends Action<typeof fulfill_promise.actionSchema> {
-    constructor(op: OperationData, data: unknown, index: number, private readonly promiseManager: PromiseManager) {
-        super(fulfill_promise, op, data, index);
+    constructor(op: OperationData, data: unknown, index: number, private readonly promiseManager: PromiseManager, transitions: TransitionManager) {
+        super(fulfill_promise.forOperation(op, transitions), op, data, index);
     }
 
     async validate(trx?: Trx): Promise<boolean> {
@@ -39,5 +40,5 @@ export class FulfillPromiseAction extends Action<typeof fulfill_promise.actionSc
     }
 }
 
-const Builder = MakeActionFactory(FulfillPromiseAction, PromiseManager);
+const Builder = MakeActionFactory(FulfillPromiseAction, PromiseManager, TransitionManager);
 export const Router = MakeRouter(fulfill_promise.action_name, Builder);

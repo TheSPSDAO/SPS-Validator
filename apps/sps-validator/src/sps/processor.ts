@@ -108,4 +108,8 @@ export class SpsBlockProcessor extends BlockProcessor<SpsSynchronisationConfig> 
         }
         return super.transformBlock(block);
     }
+
+    protected override requiresHiveParentValidation(block: NBlock): boolean {
+        return this.transitionManager.isTransitioned('validator_security_fixes', block.block_num);
+    }
 }

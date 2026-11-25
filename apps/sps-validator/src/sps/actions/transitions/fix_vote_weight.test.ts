@@ -12,9 +12,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
     await fixture.restore();
-    fixture.testHelper.insertDummyValidator('steemmonsters', true, 100);
-    fixture.testHelper.insertDummyVote('voter', 'steemmonsters', 100);
-    fixture.testHelper.setStaked('voter', 50);
+    await fixture.testHelper.insertDummyValidator('steemmonsters', true, 100);
+    await fixture.testHelper.insertDummyVote('voter', 'steemmonsters', 100);
+    await fixture.testHelper.setStaked('voter', 50);
     await fixture.loader.load();
     transitionPoints = container.resolve(TransitionCfg);
 });

@@ -1,10 +1,11 @@
 import { Action, BalanceRepository, ErrorType, EventLog, OperationData, Trx, ValidationError } from '@steem-monsters/splinterlands-validator';
 import { burn } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
+import { TransitionManager } from '../../features/transition';
 
 export class BurnAction extends Action<typeof burn.actionSchema> {
-    constructor(op: OperationData, data: unknown, index: number, private readonly balanceRepository: BalanceRepository) {
-        super(burn, op, data, index);
+    constructor(op: OperationData, data: unknown, index: number, private readonly balanceRepository: BalanceRepository, transitions: TransitionManager) {
+        super(burn.forOperation(op, transitions), op, data, index);
     }
 
     async validate(trx?: Trx) {
@@ -28,5 +29,5 @@ export class BurnAction extends Action<typeof burn.actionSchema> {
     }
 }
 
-const Builder = MakeActionFactory(BurnAction, BalanceRepository);
+const Builder = MakeActionFactory(BurnAction, BalanceRepository, TransitionManager);
 export const Router = MakeRouter(burn.action_name, Builder);

@@ -13,7 +13,7 @@ import {
     Trx,
 } from '@steem-monsters/splinterlands-validator';
 import { SUPPORTED_TOKENS, TOKENS } from '../../features/tokens';
-import { token_unstaking } from '../schema';
+import { token_unstaking, token_unstaking_with_reschedule } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
 import { TransitionManager } from '../../features/transition';
 
@@ -30,7 +30,12 @@ export class TokenUnstakingAction extends Action<typeof token_unstaking.actionSc
         private readonly stakingRewardsRepository: StakingRewardsRepository,
         private readonly transitionManager: TransitionManager,
     ) {
-        super(token_unstaking, op, data, index);
+        super(
+            op.isVirtual === true && transitionManager.isTransitioned('validator_security_fixes', op.block_num) ? token_unstaking_with_reschedule : token_unstaking,
+            op,
+            data,
+            index,
+        );
         this.stakedToken = TokenSupport.stake(SUPPORTED_TOKENS, this.params.token);
     }
 
@@ -44,6 +49,10 @@ export class TokenUnstakingAction extends Action<typeof token_unstaking.actionSc
     async process(trx?: Trx): Promise<EventLog[]> {
         if (!this.stakedToken) {
             throw new ValidationError('Staking is not supported for the specified token.', this, ErrorType.NoStakingToken);
+        }
+        // A zero payout only reschedules the record.
+        if (this.params.unstake_amount === 0) {
+            return [await this.params.update(trx)];
         }
         // Claim any unclaimed staking rewards from the pool before reducing the staked amount
         const results: EventLog[] = await this.stakingRewardsRepository.claimAll(this.params.player, [this.params.unstake_amount * -1, this.stakedToken!], this, trx);

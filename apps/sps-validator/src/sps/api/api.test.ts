@@ -6,7 +6,7 @@ import { Fixture as BaseFixture } from '../../__tests__/fixture';
 import { inject, injectable } from 'tsyringe';
 import { container } from '../../__tests__/test-composition-root';
 import { ConfigType } from '../convict-config';
-import { BlockEntity, ConfigEntity, LastBlockCache, Middleware, registerApiRoutes, StakingPoolRewardDebtEntity } from '@steem-monsters/splinterlands-validator';
+import { BalanceEntity, BlockEntity, ConfigEntity, LastBlockCache, Middleware, registerApiRoutes, StakingPoolRewardDebtEntity } from '@steem-monsters/splinterlands-validator';
 import { registerSpsRoutes } from './sps';
 
 @injectable()
@@ -378,6 +378,37 @@ describe('Token API endpoints', () => {
                 expect(bodyUsersWithToken).toEqual(expect.arrayContaining(usersWithToken));
             } else {
                 expect(bodyUsersWithToken).not.toEqual(expect.arrayContaining(usersWithToken));
+            }
+        }
+    });
+
+    test.dbOnly('Token balance list routes apply a bounded default and maximum page size', async () => {
+        await fixture.handle.query(BalanceEntity).insertItems(
+            Array.from({ length: 105 }, (_, index) => ({
+                player: `list_user_${String(index).padStart(3, '0')}`,
+                token: 'SPS',
+                balance: '1',
+            })),
+        );
+
+        const responses = await Promise.all([
+            fixture.request.get('/tokens/SPS'),
+            fixture.request.get('/tokens').query({ token: 'SPS' }),
+            fixture.request.get('/tokens/SPS').query({ limit: 10000 }),
+            fixture.request.get('/tokens').query({ token: 'SPS', limit: 10000 }),
+        ]);
+
+        for (const response of responses) {
+            expect(response.status).toBe(200);
+            expect(response.body.balances).toHaveLength(100);
+        }
+    });
+
+    test.dbOnly('Token balance list routes reject invalid pagination', async () => {
+        for (const path of ['/tokens/SPS', '/tokens?token=SPS']) {
+            for (const query of [{ limit: '-1' }, { limit: '1.5' }, { skip: 'invalid' }, { skip: '9007199254740992' }]) {
+                const response = await fixture.request.get(path).query(query);
+                expect(response.status).toBe(400);
             }
         }
     });

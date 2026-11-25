@@ -36,6 +36,7 @@ import { Router as FulfillPromiseRouter } from './promises/fulfill_promise';
 import { Router as FulfillPromisesRouter } from './promises/fulfill_promises';
 import { Router as ReversePromiseRouter } from './promises/reverse_promise';
 import { Router as CancelPromiseRouter } from './promises/cancel_promise';
+import { Router as CancelPromisesRouter } from './promises/cancel_promises';
 import { Router as CompletePromiseRouter } from './promises/complete_promise';
 import { Router as ExpirePromisesRouter } from './promises/expire_promises';
 import { Router as ExpireRentalDelegationsRouter } from './promises/expire_rental_delegations';
@@ -82,6 +83,7 @@ export const RouterImpl = MakeMultiRouter(
     FulfillPromisesRouter,
     ReversePromiseRouter,
     CancelPromiseRouter,
+    CancelPromisesRouter,
     CompletePromiseRouter,
     ActivateLicenseRouter,
     DeactivateLicenseRouter,

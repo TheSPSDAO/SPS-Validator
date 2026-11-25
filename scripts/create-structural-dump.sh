@@ -16,5 +16,7 @@ pg_dump --schema-only --no-owner --no-acl --disable-triggers \
   # remove the CREATE EXTENSION lines
   sed '/^CREATE EXTENSION/d' | \
   # remove the \restrict abcdef and \unrestrict lines. postgres is adding this maybe?
-  sed '/^\\restrict/d; /^\\unrestrict/d'
+  sed '/^\\restrict/d; /^\\unrestrict/d' | \
+  # pg_dump 17+ emits this setting, which older servers reject
+  sed '/^SET transaction_timeout = /d'
 

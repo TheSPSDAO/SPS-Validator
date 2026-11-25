@@ -128,12 +128,15 @@ paths:
                 - in: query
                   name: limit
                   schema:
-                      type: number
-                  description: The number of results to return
+                      type: integer
+                      minimum: 0
+                      default: 100
+                  description: The number of results to return, capped at 100.
                 - in: query
                   name: skip
                   schema:
-                      type: number
+                      type: integer
+                      minimum: 0
                   description: The number of results to skip
                 - in: query
                   name: systemAccounts
@@ -165,12 +168,15 @@ paths:
                 - in: query
                   name: limit
                   schema:
-                      type: number
-                  description: The number of results to return
+                      type: integer
+                      minimum: 0
+                      default: 100
+                  description: The number of results to return, capped at 100.
                 - in: query
                   name: skip
                   schema:
-                      type: number
+                      type: integer
+                      minimum: 0
                   description: The number of results to skip
                 - in: query
                   name: systemAccounts

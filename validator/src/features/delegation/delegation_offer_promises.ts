@@ -67,18 +67,20 @@ const delegation_offer_params_schema = object({
 
 export type DelegationOfferParams = typeof delegation_offer_params_schema['__outputType'];
 
+const MAX_RENTAL_BLOCK = 2_147_483_647;
+
 /**
  * Metadata passed when a delegation offer is fulfilled (a borrower rents the SPS).
  * - borrower: the account that will receive the delegated tokens
- * - rental_id: a unique ID for this rental (used as the rental_delegations record ID)
+ * - rental_id: a unique ID for this rental, at most 100 characters (used as the rental_delegations record ID)
  * - qty: the amount of the offer to fill (supports partial fills)
- * - expiration_blocks: how many blocks the rental lasts once filled
+ * - expiration_blocks: a positive integer duration; both it and the resulting expiration_block must fit a PostgreSQL INTEGER
  */
 const delegation_offer_fulfill_metadata_schema = object({
     borrower: hiveAccount.required(),
-    rental_id: string().strict().required(),
+    rental_id: string().strict().required().max(100),
     qty: qty.positive(),
-    expiration_blocks: number().positive().integer().required(),
+    expiration_blocks: number().strict().positive().integer().max(MAX_RENTAL_BLOCK).required(),
 });
 
 export type DelegationOfferFulfillMetadata = typeof delegation_offer_fulfill_metadata_schema['__outputType'];
@@ -249,12 +251,22 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
 
         const metadataValid = delegation_offer_fulfill_metadata_schema.isValidSync(request.metadata);
         if (!metadataValid) {
-            return Result.Err(new ValidationError('Invalid delegation offer fulfill metadata. Must include borrower, rental_id, and qty.', action, ErrorType.InvalidPromiseParams));
+            return Result.Err(
+                new ValidationError(
+                    'Invalid delegation offer fulfill metadata. Must include valid borrower, rental_id, qty, and expiration_blocks.',
+                    action,
+                    ErrorType.InvalidPromiseParams,
+                ),
+            );
         }
 
         const params = promise.params as DelegationOfferParams;
         const metadata = request.metadata as DelegationOfferFulfillMetadata;
         const qtyRemaining = params.qty_remaining ?? params.qty;
+
+        if (metadata.expiration_blocks > MAX_RENTAL_BLOCK - action.op.block_num) {
+            return Result.Err(new ValidationError('Rental expiration block exceeds the maximum supported block number.', action, ErrorType.InvalidPromiseParams));
+        }
 
         if (!promise.controllers.includes(action.op.account)) {
             return Result.Err(new ValidationError(`Only controllers can fulfill delegation offers.`, action, ErrorType.NoAuthority));

@@ -1,14 +1,14 @@
-import { Schema, Trx } from '@steem-monsters/splinterlands-validator';
+import { EventLog, Schema, Trx } from '@steem-monsters/splinterlands-validator';
 import { BaseSchema, array, boolean, date, mixed, number, object, string } from 'yup';
 import { AnyObject } from 'yup/lib/types';
+import { hasPreciseQuantityField, preciseQty, quantitySchema } from './quantity';
 
-const token_award = new Schema.Schema(
-    'token_award',
+const token_award = quantitySchema('token_award', (qty) =>
     object({
         to: Schema.hiveUsernameOrSystemAccount.required(),
         from: Schema.hiveUsernameOrSystemAccount.required(),
         token: Schema.token,
-        qty: Schema.qty.positive(),
+        qty: qty.positive(),
     }),
 );
 
@@ -21,23 +21,21 @@ const token_transfer = new Schema.Schema(
     object({
         to: Schema.hiveUsernameOrSystemAccount.required(),
         token: Schema.token,
-        qty: Schema.qty.positive(),
+        qty: preciseQty.positive(),
         key: tokenTransferKey,
     }),
 );
 
-const burn = new Schema.Schema(
-    'burn',
+const burn = quantitySchema('burn', (qty) =>
     object({
         account: Schema.hiveUsernameOrSystemAccount.required(),
         to: Schema.systemAccount.required(),
         token: Schema.token,
-        qty: Schema.qty.positive(),
+        qty: qty.positive(),
     }),
 );
 
-const token_transfer_multi = new Schema.Schema(
-    'token_transfer_multi',
+const token_transfer_multi = quantitySchema('token_transfer_multi', (qty) =>
     object({
         type: string().strict().optional(),
         multi: array(
@@ -46,7 +44,7 @@ const token_transfer_multi = new Schema.Schema(
                 to: array(
                     object({
                         name: Schema.hiveUsernameOrSystemAccount.required(),
-                        qty: Schema.qty.positive(),
+                        qty: qty.positive(),
                         memo: string().strict().optional(),
                         type: string().strict().optional(),
                         key: tokenTransferKey,
@@ -57,66 +55,60 @@ const token_transfer_multi = new Schema.Schema(
     }),
 );
 
-const delegate_tokens = new Schema.Schema(
-    'delegate_tokens',
+const delegate_tokens = quantitySchema('delegate_tokens', (qty) =>
     object({
         token: Schema.token,
         to: Schema.hiveUsernameOrSystemAccount.required(),
-        qty: Schema.qty.positive(),
+        qty: qty.positive(),
         player: Schema.hiveAccount.optional(),
     }),
 );
 
-const undelegate_tokens = new Schema.Schema(
-    'undelegate_tokens',
+const undelegate_tokens = quantitySchema('undelegate_tokens', (qty) =>
     object({
         token: Schema.token,
         from: Schema.hiveUsernameOrSystemAccount.required(),
-        qty: Schema.qty.positive(),
+        qty: qty.positive(),
         player: Schema.hiveAccount.optional(),
     }),
 );
 
-const return_tokens = new Schema.Schema(
-    'return_tokens',
+const return_tokens = quantitySchema('return_tokens', (qty) =>
     object({
         token: Schema.token,
         from: Schema.hiveUsernameOrSystemAccount.required(),
-        qty: Schema.qty.positive(),
+        qty: qty.positive(),
         player: Schema.hiveAccount.optional(),
     }),
 );
 
-const undelegate_tokens_multi = new Schema.Schema(
-    'undelegate_tokens_multi',
+const undelegate_tokens_multi = quantitySchema('undelegate_tokens_multi', (qty) =>
     object({
         token: Schema.token,
-        data: array(object({ from: Schema.hiveUsernameOrSystemAccount.required(), qty: Schema.qty.positive() }))
+        data: array(object({ from: Schema.hiveUsernameOrSystemAccount.required(), qty: qty.positive() }))
             .required()
             .min(1),
         player: Schema.hiveAccount.optional(),
     }),
 );
 
-const stake_tokens = new Schema.Schema(
-    'stake_tokens',
+const stake_tokens = quantitySchema('stake_tokens', (qty) =>
     object({
         token: Schema.token,
         to_player: Schema.hiveUsernameOrSystemAccount,
         from_player: Schema.systemAccount.optional(),
-        qty: Schema.qty.positive(),
+        qty: qty.positive(),
     }),
 );
 
-const stake_tokens_multi = new Schema.Schema(
-    'stake_tokens_multi',
+const stake_tokens_multi = quantitySchema('stake_tokens_multi', (qty) =>
     object({
         token: Schema.token,
         to_player: Schema.hiveUsernameOrSystemAccount,
         multi: array(
             object({
                 from: Schema.systemAccount.required(),
-                qty: Schema.qty.positive(),
+                qty: qty.positive(),
             }),
         )
             .min(1)
@@ -124,11 +116,10 @@ const stake_tokens_multi = new Schema.Schema(
     }),
 );
 
-const unstake_tokens = new Schema.Schema(
-    'unstake_tokens',
+const unstake_tokens = quantitySchema('unstake_tokens', (qty) =>
     object({
         token: Schema.token,
-        qty: Schema.qty.positive(),
+        qty: qty.positive(),
     }),
 );
 
@@ -152,7 +143,7 @@ const update_validator = new Schema.Schema(
 );
 
 // TODO: technically allows any function to be passed.
-const updateFn: BaseSchema<any, AnyObject, (trx?: Trx) => void> = mixed()
+const updateFn: BaseSchema<any, AnyObject, (trx?: Trx) => Promise<EventLog>> = mixed()
     .required()
     .test('function', 'The following input is not a function', (f) => typeof f === 'function');
 
@@ -165,6 +156,8 @@ const token_unstaking = new Schema.Schema(
         update: updateFn,
     }),
 );
+
+const token_unstaking_with_reschedule = new Schema.Schema(token_unstaking.action_name, token_unstaking.actionSchema.shape({ unstake_amount: Schema.qty.min(0) }));
 
 const approve_validator = new Schema.Schema(
     'approve_validator',
@@ -278,8 +271,7 @@ const claim_pool = new Schema.Schema(
     }),
 );
 
-const mint_tokens = new Schema.Schema(
-    'mint_tokens',
+const mint_tokens = quantitySchema('mint_tokens', (qty) =>
     object({
         mint: array(
             object({
@@ -297,7 +289,7 @@ const mint_tokens = new Schema.Schema(
                 }).required(),
                 payout: object({
                     beneficiary: Schema.hiveUsernameOrSystemAccount.required(),
-                    qty: Schema.qty.positive().required(),
+                    qty: qty.positive().required(),
                 })
                     .optional()
                     .default(undefined),
@@ -325,14 +317,20 @@ const increment_reward_pools = new Schema.Schema(
 /**
  * Legacy create_promise schema - requires ID, used by admins before the transition.
  */
-const create_promise_legacy = new Schema.Schema(
-    'create_promise',
+const delegationPromiseParams = object().unknown(true).optional();
+const preciseDelegationPromiseParams = delegationPromiseParams.test(
+    'balance-precision',
+    'Promise quantity must have at most three decimal places.',
+    (params, { parent }) => (parent.type !== 'delegation' && parent.type !== 'delegation_offer') || hasPreciseQuantityField(params),
+);
+
+const create_promise_legacy = quantitySchema('create_promise', (_qty, precise) =>
     object({
         controllers: array(string().strict().required()).min(1).required(),
         type: string().strict().required(),
         id: string().strict().required(),
         fulfill_timeout_seconds: number().strict().required(),
-        params: object().unknown(true).optional(),
+        params: precise ? preciseDelegationPromiseParams : delegationPromiseParams,
     }),
 );
 
@@ -340,14 +338,13 @@ const create_promise_legacy = new Schema.Schema(
  * New create_promise schema - allows null ID (auto-generated), used after the transition.
  * Non-admins can use this for certain promise types (e.g., delegation_offer).
  */
-const create_promise = new Schema.Schema(
-    'create_promise',
+const create_promise = quantitySchema('create_promise', (_qty, precise) =>
     object({
         controllers: array(string().strict().required()).min(1).required(),
         type: string().strict().required(),
         id: string().strict().nullable().optional(),
         fulfill_timeout_seconds: number().strict().optional(),
-        params: object().unknown(true).optional(),
+        params: precise ? preciseDelegationPromiseParams : delegationPromiseParams,
     }),
 );
 
@@ -356,6 +353,14 @@ const cancel_promise = new Schema.Schema(
     object({
         type: string().strict().required(),
         id: string().strict().required(),
+    }),
+);
+
+const cancel_promise_multi = new Schema.Schema(
+    'cancel_promise_multi',
+    object({
+        type: string().strict().required(),
+        ids: array(string().strict().required()).strict().min(1).required(),
     }),
 );
 
@@ -375,21 +380,26 @@ const complete_promise = new Schema.Schema(
     }),
 );
 
-const fulfill_promise = new Schema.Schema(
-    'fulfill_promise',
+const fulfillmentMetadata = object().unknown(true).optional();
+const preciseFulfillmentMetadata = fulfillmentMetadata.test(
+    'balance-precision',
+    'Fill quantity must have at most three decimal places.',
+    (metadata, { parent }) => parent.type !== 'delegation_offer' || hasPreciseQuantityField(metadata),
+);
+
+const fulfill_promise = quantitySchema('fulfill_promise', (_qty, precise) =>
     object({
         type: string().strict().required(),
         id: string().strict().required(),
-        metadata: object().unknown(true).optional(),
+        metadata: precise ? preciseFulfillmentMetadata : fulfillmentMetadata,
     }),
 );
 
-const fulfill_promise_multi = new Schema.Schema(
-    'fulfill_promise_multi',
+const fulfill_promise_multi = quantitySchema('fulfill_promise_multi', (_qty, precise) =>
     object({
         type: string().strict().required(),
         ids: array(string().strict().required()).min(1).required(),
-        metadata: object().unknown(true).optional(),
+        metadata: precise ? preciseFulfillmentMetadata : fulfillmentMetadata,
     }),
 );
 
@@ -491,6 +501,7 @@ export {
     claim_staking_rewards,
     update_validator,
     token_unstaking,
+    token_unstaking_with_reschedule,
     approve_validator,
     unapprove_validator,
     validate_block,
@@ -508,6 +519,7 @@ export {
     create_promise,
     create_promise_legacy,
     cancel_promise,
+    cancel_promise_multi,
     reverse_promise,
     complete_promise,
     fulfill_promise,

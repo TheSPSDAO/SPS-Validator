@@ -3,7 +3,8 @@ import { Fixture } from '../__tests__/action-fixture';
 import { SpsBlockProcessor } from './processor';
 import { TransitionCfg } from './features/transition';
 import { TOKENS } from './features/tokens';
-import { NBlock } from '@steem-monsters/splinterlands-validator';
+import { BlockEntity, HiveAccountRepository, NBlock } from '@steem-monsters/splinterlands-validator';
+import { SignedTransactionInBlock } from 'splinterlands-dhive-sl';
 import { SPS_BLOCK_VALIDATION_TOKENS_PER_BLOCK } from './actions/transitions/adjust_token_distribution_strategy';
 
 const fixture = container.resolve(Fixture);
@@ -417,6 +418,172 @@ test.dbOnly('Block processing without transactions works correctly', async () =>
     const [actualRewardAmount, actualRewardToken] = result.reward as [number, string];
     expect(actualRewardToken).toBe(TOKENS.SPS);
     expect(actualRewardAmount).toBeGreaterThan(0);
+});
+
+test.dbOnly('Account creation is rolled back when block processing fails', async () => {
+    const blockNum = 1000;
+    const accountName = 'rollbackaccount';
+    const hiveAccounts = container.resolve(HiveAccountRepository);
+    const upsert = jest.spyOn(HiveAccountRepository.prototype, 'upsert');
+    await fixture.handle.query(BlockEntity).insertItem({
+        block_num: blockNum,
+        block_id: 'existing-block',
+        prev_block_id: 'existing-parent',
+        l2_block_id: 'existing-hash',
+        block_time: new Date('2024-01-01T12:00:00.000Z'),
+        validator: null,
+    });
+
+    const block = new NBlock(
+        blockNum,
+        {
+            timestamp: '2024-01-01T12:00:00.000',
+            transactions: [
+                new SignedTransactionInBlock({
+                    ref_block_num: 0,
+                    ref_block_prefix: 0,
+                    expiration: '2024-01-01T12:01:00',
+                    operations: [['account_create', { new_account_name: accountName }]],
+                    extensions: [],
+                    signatures: [],
+                    block_num: blockNum,
+                    transaction_id: 'account-create-transaction',
+                    transaction_num: 0,
+                }),
+            ],
+            transaction_ids: ['account-create-transaction'],
+            block_id: `block_${blockNum}`,
+            previous: `block_${blockNum - 1}`,
+        },
+        { l2_block_id: `l2_block_${blockNum - 1}` },
+    );
+
+    await expect(processor!.process(block, blockNum)).rejects.toThrow(/duplicate key/i);
+    expect(upsert).toHaveBeenCalledWith({ name: accountName, authority: {} }, expect.anything());
+    upsert.mockRestore();
+    expect(await hiveAccounts.getAccount(accountName)).toBeNull();
+});
+
+test.dbOnly('An account created in a block can receive tokens in the same block', async () => {
+    const accountName = 'newaccount';
+    const blockNum = 1000;
+    await fixture.testHelper.setLiquidSPSBalance('steemmonsters', 10);
+    const block = new NBlock(
+        blockNum,
+        {
+            timestamp: '2024-01-01T12:00:00.000',
+            transactions: [
+                new SignedTransactionInBlock({
+                    ref_block_num: 0,
+                    ref_block_prefix: 0,
+                    expiration: '2024-01-01T12:01:00',
+                    operations: [
+                        ['account_create', { new_account_name: accountName }],
+                        [
+                            'custom_json',
+                            {
+                                required_auths: ['steemmonsters'],
+                                required_posting_auths: [],
+                                id: `${fixture.cfg.custom_json_prefix}token_transfer`,
+                                json: JSON.stringify({ to: accountName, token: TOKENS.SPS, qty: 1 }),
+                            },
+                        ],
+                    ],
+                    extensions: [],
+                    signatures: [],
+                    block_num: blockNum,
+                    transaction_id: 'account-create-and-transfer',
+                    transaction_num: 0,
+                }),
+            ],
+            transaction_ids: ['account-create-and-transfer'],
+            block_id: `block_${blockNum}`,
+            previous: `block_${blockNum - 1}`,
+        },
+        { l2_block_id: `l2_block_${blockNum - 1}` },
+    );
+
+    await processor!.process(block, blockNum);
+    expect((await fixture.testHelper.getDummyToken(accountName, TOKENS.SPS))?.balance).toBe(1);
+});
+
+test.dbOnly.each([false, true])('Hive parent verification follows the security transition (after: %s)', async (afterTransition) => {
+    const transition = transitionPoints!.transition_points.validator_security_fixes;
+    const blockNum = afterTransition ? transition : transition - 1;
+    await fixture.handle.query(BlockEntity).insertItem({
+        block_num: blockNum - 1,
+        block_id: 'stored-parent',
+        prev_block_id: 'earlier-parent',
+        l2_block_id: 'previous-hash',
+        block_time: new Date('2024-01-01T12:00:00.000Z'),
+        validator: null,
+    });
+
+    const block = new NBlock(
+        blockNum,
+        {
+            timestamp: '2024-01-01T12:00:03.000',
+            transactions: [],
+            transaction_ids: [],
+            block_id: 'new-block',
+            previous: 'different-parent',
+        },
+        { l2_block_id: 'previous-hash' },
+    );
+
+    if (afterTransition) {
+        await expect(processor!.process(block, blockNum)).rejects.toThrow('does not extend the stored previous block');
+    } else {
+        await expect(processor!.process(block, blockNum)).resolves.toBeDefined();
+    }
+});
+
+test.dbOnly('Hive parent verification rejects gaps in stored history', async () => {
+    const blockNum = transitionPoints!.transition_points.validator_security_fixes;
+    await fixture.handle.query(BlockEntity).insertItem({
+        block_num: blockNum - 2,
+        block_id: 'earlier-block',
+        prev_block_id: 'earlier-parent',
+        l2_block_id: 'previous-hash',
+        block_time: new Date('2024-01-01T12:00:00.000Z'),
+        validator: null,
+    });
+    const block = new NBlock(
+        blockNum,
+        {
+            timestamp: '2024-01-01T12:00:03.000',
+            transactions: [],
+            transaction_ids: [],
+            block_id: 'new-block',
+            previous: 'missing-parent',
+        },
+        { l2_block_id: 'previous-hash' },
+    );
+    await expect(processor!.process(block, blockNum)).rejects.toThrow('its previous block is not stored');
+});
+
+test.dbOnly('Hive parent verification accepts the stored parent', async () => {
+    const blockNum = transitionPoints!.transition_points.validator_security_fixes;
+    await fixture.handle.query(BlockEntity).insertItem({
+        block_num: blockNum - 1,
+        block_id: 'stored-parent',
+        prev_block_id: 'earlier-parent',
+        l2_block_id: 'previous-hash',
+        block_time: new Date('2024-01-01T12:00:00.000Z'),
+        validator: null,
+    });
+    const block = new NBlock(
+        blockNum,
+        {
+            timestamp: '2024-01-01T12:00:03.000',
+            transactions: [],
+            transaction_ids: [],
+            block_id: 'new-block',
+            previous: 'stored-parent',
+        },
+        { l2_block_id: 'previous-hash' },
+    );
+    await expect(processor!.process(block, blockNum)).resolves.toBeDefined();
 });
 
 test('bad block 101387262 keeps its transactions and pins the microfork header', () => {

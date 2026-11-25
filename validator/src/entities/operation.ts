@@ -69,6 +69,7 @@ export type OperationData = {
     readonly block: BlockRef;
     readonly trx_op_id: string;
     readonly transaction_id: string;
+    readonly isVirtual?: boolean;
 };
 
 export default class Operation implements OperationData {
