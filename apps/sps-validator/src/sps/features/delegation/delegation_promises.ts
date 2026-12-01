@@ -16,14 +16,14 @@ export class SpsDelegationPromiseHandler extends DelegationPromiseHandler {
     }
 
     override async validateFulfillPromise(request: HandlerFulfillPromiseRequest, promise: PromiseEntity, action: IAction, trx?: Trx): Promise<Result<void, Error>> {
-        if (this.transitionManager.isTransitioned('validator_security_fixes', action.op.block_num) && !hasPreciseQuantityField(promise.params)) {
+        if (this.transitionManager.isTransitioned('token_quantity_precision', action.op.block_num) && !hasPreciseQuantityField(promise.params)) {
             return Result.Err(new ValidationError('Delegation promise quantity must have at most three decimal places.', action, ErrorType.InvalidPromiseParams));
         }
         return super.validateFulfillPromise(request, promise, action, trx);
     }
 
     override async validateFulfillPromises(request: HandlerFulfillPromisesRequest, promises: PromiseEntity[], action: IAction, trx?: Trx): Promise<Result<void, Error>> {
-        if (this.transitionManager.isTransitioned('validator_security_fixes', action.op.block_num) && promises.some((p) => !hasPreciseQuantityField(p.params))) {
+        if (this.transitionManager.isTransitioned('token_quantity_precision', action.op.block_num) && promises.some((p) => !hasPreciseQuantityField(p.params))) {
             return Result.Err(new ValidationError('Delegation promise quantity must have at most three decimal places.', action, ErrorType.InvalidPromiseParams));
         }
         return super.validateFulfillPromises(request, promises, action, trx);

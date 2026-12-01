@@ -20,7 +20,7 @@ export class TokenTransferAction extends Action<typeof token_transfer.actionSche
         private readonly hiveAccountRepository: HiveAccountRepository,
         private readonly transitionManager: TransitionManager,
     ) {
-        super(token_transfer, op, data, index);
+        super(token_transfer.forOperation(op, transitionManager), op, data, index);
     }
 
     protected validateAccounts(names: string[], trx?: Trx): Promise<boolean> {

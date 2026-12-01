@@ -225,7 +225,7 @@ test.dbOnly.each([
     const config = container.resolve<TransitionCfg>(TransitionCfg);
     const originalPoints = config.transition_points;
     const activation = originalPoints.delegation_offer_block - 10;
-    config.transition_points = { ...originalPoints, validator_security_fixes: activation };
+    config.transition_points = { ...originalPoints, token_quantity_precision: activation };
     try {
         const block_num = activation + (afterTransition ? 0 : -1);
         if (mode === 'single') {

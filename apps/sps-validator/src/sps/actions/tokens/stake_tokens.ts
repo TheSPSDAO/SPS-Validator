@@ -30,7 +30,7 @@ export class StakeTokensAction extends Action<typeof stake_tokens.actionSchema> 
         private readonly adminMembership: AdminMembership,
         private readonly transitionManager: TransitionManager,
     ) {
-        super(stake_tokens, op, data, index);
+        super(stake_tokens.forOperation(op, transitionManager), op, data, index);
         this.stakedToken = TokenSupport.stake(SUPPORTED_TOKENS, this.params.token);
     }
 

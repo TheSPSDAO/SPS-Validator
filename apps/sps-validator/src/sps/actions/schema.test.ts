@@ -28,7 +28,10 @@ describe('schema validation', () => {
         expect(Result.isOk(result)).toBe(isValid);
     });
 
-    describe('token transfer precision', () => {
+    describe('activation-gated quantity precision', () => {
+        const activation = 100;
+        const transitions = { isTransitioned: (name: string, blockNum: number) => name === 'token_quantity_precision' && blockNum >= activation };
+
         it.each([
             [0.001, true],
             [1.234, true],
@@ -37,7 +40,6 @@ describe('schema validation', () => {
             [1.2345, false],
             [1e-7, false],
         ])('accepts quantity %s: %s', (qty, valid) => {
-            expect(Result.isOk(token_transfer.validate({ token: 'SPS', to: 'alice', qty }))).toBe(valid);
             const multi = {
                 multi: [
                     {
@@ -49,14 +51,15 @@ describe('schema validation', () => {
                     },
                 ],
             };
-            expect(Result.isOk(token_transfer_multi.validate(multi))).toBe(valid);
-            expect(Result.isOk(stake_tokens.validate({ token: 'SPS', qty }))).toBe(valid);
+            for (const [schema, params] of [
+                [token_transfer, { token: 'SPS', to: 'alice', qty }],
+                [token_transfer_multi, multi],
+                [stake_tokens, { token: 'SPS', qty }],
+            ] as const) {
+                expect(Result.isOk<unknown, Error>(schema.forOperation({ block_num: activation - 1 }, transitions).validate(params))).toBe(true);
+                expect(Result.isOk<unknown, Error>(schema.forOperation({ block_num: activation }, transitions).validate(params))).toBe(valid);
+            }
         });
-    });
-
-    describe('activation-gated quantity precision', () => {
-        const activation = 100;
-        const transitions = { isTransitioned: (_name: string, blockNum: number) => blockNum >= activation };
 
         it.each([
             [stake_tokens_multi, { token: 'SPS', multi: [{ from: '$SOURCE', qty: 0.0005 }] }],

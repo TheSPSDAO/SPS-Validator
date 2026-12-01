@@ -68,20 +68,21 @@ test.dbOnly('Simple stake tokens.', async () => {
     expect(liquid_balance_after).toBe(100 - amount_to_stake);
 });
 
-test.dbOnly.each([false, true])('Subprecision stake_tokens does not mint staked tokens (after security transition: %s)', async (afterTransition) => {
-    const transition = container.resolve<TransitionCfg>(TransitionCfg).transition_points.validator_security_fixes;
-    const block_num = afterTransition ? transition : transition - 1;
+test.dbOnly('stake_tokens preserves legacy quantities until the precision block', async () => {
+    const activation = container.resolve<TransitionCfg>(TransitionCfg).transition_points.token_quantity_precision;
     const account = 'steemmonsters';
     await fixture.testHelper.setStaked(account, 10);
     await fixture.testHelper.setLiquidSPSBalance(account, 10);
 
-    await fixture.opsHelper.processOp('stake_tokens', account, { token: TOKENS.SPS, qty: 0.0005 }, { block_num });
-    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPSP))?.balance).toBe(10);
-    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPS))?.balance).toBe(10);
+    const stake = (qty: number, block_num: number) => fixture.opsHelper.processOp('stake_tokens', account, { token: TOKENS.SPS, qty }, { block_num });
 
-    await fixture.opsHelper.processOp('stake_tokens', account, { token: TOKENS.SPS, qty: 0.001 }, { block_num });
-    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPSP))?.balance).toBe(10.001);
-    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPS))?.balance).toBe(9.999);
+    await stake(1.2341, activation - 1);
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPSP))?.balance).toBe(11.234);
+    await stake(1.2341, activation);
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPSP))?.balance).toBe(11.234);
+    await stake(0.001, activation);
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPSP))?.balance).toBe(11.235);
+    expect((await fixture.testHelper.getDummyToken(account, TOKENS.SPS))?.balance).toBe(8.765);
 });
 
 test.dbOnly('Oversized system account recipient is rejected without stopping the block', async () => {

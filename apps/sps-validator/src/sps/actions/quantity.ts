@@ -20,7 +20,7 @@ export function hasPreciseQuantityField(value: unknown): boolean {
     );
 }
 
-export const preciseQty = Schema.qty.test('balance-precision', 'Quantity must have at most three decimal places.', isPreciseQuantity);
+const preciseQty = Schema.qty.test('balance-precision', 'Quantity must have at most three decimal places.', isPreciseQuantity);
 
 export function quantitySchema<T extends AnyObjectSchema>(name: string, build: (qty: typeof Schema.qty, precise: boolean) => T) {
     const legacy = new Schema.Schema(name, build(Schema.qty, false));
@@ -28,7 +28,7 @@ export function quantitySchema<T extends AnyObjectSchema>(name: string, build: (
 
     return Object.assign(legacy, {
         forOperation(op: Pick<OperationData, 'isVirtual' | 'block_num'>, transitions: Pick<TransitionManager, 'isTransitioned'>): Schema.Schema<T> {
-            return !op.isVirtual && transitions.isTransitioned('validator_security_fixes', op.block_num) ? precise : legacy;
+            return !op.isVirtual && transitions.isTransitioned('token_quantity_precision', op.block_num) ? precise : legacy;
         },
     });
 }

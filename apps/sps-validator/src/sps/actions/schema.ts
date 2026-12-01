@@ -1,7 +1,7 @@
 import { EventLog, Schema, Trx } from '@steem-monsters/splinterlands-validator';
 import { BaseSchema, array, boolean, date, mixed, number, object, string } from 'yup';
 import { AnyObject } from 'yup/lib/types';
-import { hasPreciseQuantityField, preciseQty, quantitySchema } from './quantity';
+import { hasPreciseQuantityField, quantitySchema } from './quantity';
 
 const token_award = quantitySchema('token_award', (qty) =>
     object({
@@ -16,12 +16,11 @@ const token_award = quantitySchema('token_award', (qty) =>
 // a key field. we will validate in the actions instead. the alternative is creating a seperate
 // action, but that would require a lot of code duplication and we want to avoid that if possible.
 const tokenTransferKey = mixed().optional();
-const token_transfer = new Schema.Schema(
-    'token_transfer',
+const token_transfer = quantitySchema('token_transfer', (qty) =>
     object({
         to: Schema.hiveUsernameOrSystemAccount.required(),
         token: Schema.token,
-        qty: preciseQty.positive(),
+        qty: qty.positive(),
         key: tokenTransferKey,
     }),
 );
@@ -35,9 +34,7 @@ const burn = quantitySchema('burn', (qty) =>
     }),
 );
 
-// Precision is enforced at every block: sub-precision amounts round up for the recipient and mint tokens.
-const token_transfer_multi = new Schema.Schema(
-    'token_transfer_multi',
+const token_transfer_multi = quantitySchema('token_transfer_multi', (qty) =>
     object({
         type: string().strict().optional(),
         multi: array(
@@ -46,7 +43,7 @@ const token_transfer_multi = new Schema.Schema(
                 to: array(
                     object({
                         name: Schema.hiveUsernameOrSystemAccount.required(),
-                        qty: preciseQty.positive(),
+                        qty: qty.positive(),
                         memo: string().strict().optional(),
                         type: string().strict().optional(),
                         key: tokenTransferKey,
@@ -94,14 +91,12 @@ const undelegate_tokens_multi = quantitySchema('undelegate_tokens_multi', (qty) 
     }),
 );
 
-// Precision is enforced at every block: sub-precision amounts round up the staked balance without debiting the staker.
-const stake_tokens = new Schema.Schema(
-    'stake_tokens',
+const stake_tokens = quantitySchema('stake_tokens', (qty) =>
     object({
         token: Schema.token,
         to_player: Schema.hiveUsernameOrSystemAccount,
         from_player: Schema.systemAccount.optional(),
-        qty: preciseQty.positive(),
+        qty: qty.positive(),
     }),
 );
 

@@ -44,17 +44,20 @@ test.dbOnly('Simple token_transfer.', async () => {
     expect([balance1?.balance, balance2?.balance]).toStrictEqual([90, 10]);
 });
 
-test.dbOnly('Subprecision token_transfer does not alter balances.', async () => {
-    await fixture.testHelper.setDummyToken('steemmonsters', 1);
-    await fixture.testHelper.setDummyToken('steemmonsters2', 1);
-    await fixture.opsHelper.processOp('token_transfer', 'steemmonsters', {
-        token: TOKENS.SPS,
-        qty: 0.0005,
-        to: 'steemmonsters2',
-    });
-    const sender = await fixture.testHelper.getDummyToken('steemmonsters');
-    const recipient = await fixture.testHelper.getDummyToken('steemmonsters2');
-    expect([sender?.balance, recipient?.balance]).toStrictEqual([1, 1]);
+test.dbOnly('token_transfer preserves legacy quantities until the precision block', async () => {
+    const activation = transitionPoints.transition_points.token_quantity_precision;
+    await fixture.testHelper.setDummyToken('steemmonsters', 10);
+    await fixture.testHelper.setHiveAccount('steemmonsters2');
+    const transfer = (qty: number, block_num: number) =>
+        fixture.opsHelper.processOp('token_transfer', 'steemmonsters', { token: TOKENS.SPS, qty, to: 'steemmonsters2' }, { block_num });
+
+    await transfer(1.2341, activation - 1);
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(1.234);
+    await transfer(1.2341, activation);
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(1.234);
+    await transfer(0.001, activation);
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(1.235);
+    expect((await fixture.testHelper.getDummyToken('steemmonsters'))?.balance).toBe(8.765);
 });
 
 test.dbOnly('Unsupported token_transfer is ignored.', async () => {

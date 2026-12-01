@@ -593,10 +593,16 @@ const schema = {
             default: 105920215,
             env: 'DELEGATION_OFFER_BLOCK_TRANSITION_POINT',
         },
+        token_quantity_precision: {
+            doc: 'Coordinated activation block for three-decimal token quantity validation',
+            format: 'nat',
+            default: 112162051,
+            env: 'TOKEN_QUANTITY_PRECISION_TRANSITION_POINT',
+        },
         validator_security_fixes: {
             doc: 'Coordinated activation block for validator security fixes',
             format: 'nat',
-            default: 112183873,
+            default: 112241251,
             env: 'VALIDATOR_SECURITY_FIXES_TRANSITION_POINT',
         },
     },
