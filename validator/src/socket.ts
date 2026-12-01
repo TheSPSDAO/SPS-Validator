@@ -37,7 +37,7 @@ export class SocketWrapper implements SocketLike {
 
             this.ws.on('open', () => {
                 utils.log(`Socket connected to ${this.socket_url}!`);
-                this.ws?.send(JSON.stringify({ type: 'auth', player: `$SPS_VALIDATOR` }));
+                this.ws?.send(JSON.stringify({ type: 'auth', player: `$SPS_VALIDATOR`, secret_key: this.secret_key }));
             });
 
             this.ws.on('error', (e) => utils.log(`Socket connection error: ${e}`));
