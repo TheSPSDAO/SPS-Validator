@@ -28,7 +28,7 @@ export class SpsPriceFeed extends RawPriceFeed {
         super(priceHistoryRepository, calculator, blockRepository, {
             isActiveAt: async (block_time, trx, explicitBlockNum) => {
                 if (explicitBlockNum !== undefined) {
-                    return transitionManager.isTransitioned('validator_security_fixes', explicitBlockNum);
+                    return transitionManager.isTransitioned('token_quantity_precision', explicitBlockNum);
                 }
 
                 // The purchase block is not persisted yet. A later timestamp
@@ -41,7 +41,7 @@ export class SpsPriceFeed extends RawPriceFeed {
                         purchaseBlockNum = latestBlockNum + 1;
                     }
                 }
-                return purchaseBlockNum !== null && transitionManager.isTransitioned('validator_security_fixes', purchaseBlockNum);
+                return purchaseBlockNum !== null && transitionManager.isTransitioned('token_quantity_precision', purchaseBlockNum);
             },
             getTopValidators: async (trx) => {
                 const limit = watcher.validator?.num_top_validators;

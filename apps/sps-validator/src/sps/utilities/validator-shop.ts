@@ -17,7 +17,7 @@ export class ValidatorShop extends Shop<Trx> implements Prime {
         private readonly watcher: ShopWatch,
         transitionManager: TransitionManager,
     ) {
-        super(new Clock(lastBlockCache), balanceRepository, consumer, (blockNum) => transitionManager.isTransitioned('validator_security_fixes', blockNum));
+        super(new Clock(lastBlockCache), balanceRepository, consumer, (blockNum) => transitionManager.isTransitioned('token_quantity_precision', blockNum));
     }
 
     private static readonly UPDATE_SHOP: unique symbol = Symbol('UpdateShop');

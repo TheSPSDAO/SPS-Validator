@@ -16,9 +16,9 @@ export const TransitionPointDescriptions = {
     fix_multi_undelegate_crash:
         'Transition point for fixing a crash that can occur when undelegating sps from the same account multiple times in the same tx. This is a one-time transition point that is part of version 1.3.1.',
     delegation_offer_block: 'Transition point for enabling delegation offer creation.',
-    token_quantity_precision: 'Requires submitted token quantities to be representable at three decimal places.',
+    token_quantity_precision: 'Requires submitted token quantities to be representable at three decimal places and activates shop purchase pricing safeguards.',
     validator_security_fixes:
-        'Activates strict rental fulfillment metadata, batch promise cancellation, bytewise validator ranking for vote ties, and transaction, unstaking, shop, and price-feed safeguards.',
+        'Activates strict rental fulfillment metadata, batch promise cancellation, bytewise validator ranking for vote ties, and transaction, unstaking, and price-feed submission safeguards.',
 } as const;
 
 export type TransitionPoints = {

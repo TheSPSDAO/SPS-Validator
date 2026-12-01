@@ -124,7 +124,7 @@ test.dbOnly('Wrong discount shop purchase is ignored', async () => {
 
 test.dbOnly('At activation a 50/50 split rounds down and credits the remainder to the shop', async () => {
     const player = 'someplayer';
-    const activation = fixture.transitionManager.transitionPoints.validator_security_fixes;
+    const activation = fixture.transitionManager.transitionPoints.token_quantity_precision;
     const previousTime = new Date('2025-01-01T00:00:00Z');
     const purchaseTime = new Date('2025-01-01T00:00:03Z');
     await fixture.testHelper.setHiveAccount(player);
@@ -155,7 +155,7 @@ test.dbOnly('At activation a 50/50 split rounds down and credits the remainder t
 
 test.dbOnly('A shop purchase with insufficient price quotes is recorded as rejected without aborting the block', async () => {
     const player = 'someplayer';
-    const blockNum = fixture.transitionManager.transitionPoints.validator_security_fixes;
+    const blockNum = fixture.transitionManager.transitionPoints.token_quantity_precision;
     const parent = { block_num: blockNum - 1, block_time: new Date('2025-01-01T00:00:00Z'), block_id: 'prior-block' };
     await fixture.handle.query(BlockEntity).insertItem({ ...parent, prev_block_id: 'earlier-block', l2_block_id: 'prior-hash' });
     fixture.lbc.update(parent);
