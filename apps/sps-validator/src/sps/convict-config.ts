@@ -602,7 +602,7 @@ const schema = {
         validator_security_fixes: {
             doc: 'Coordinated activation block for validator security fixes',
             format: 'nat',
-            default: 112241138,
+            default: 112385136,
             env: 'VALIDATOR_SECURITY_FIXES_TRANSITION_POINT',
         },
     },
