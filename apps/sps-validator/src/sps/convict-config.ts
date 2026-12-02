@@ -596,13 +596,13 @@ const schema = {
         token_quantity_precision: {
             doc: 'Coordinated activation block for three-decimal token quantity validation',
             format: 'nat',
-            default: 112190851,
+            default: 112189538,
             env: 'TOKEN_QUANTITY_PRECISION_TRANSITION_POINT',
         },
         validator_security_fixes: {
             doc: 'Coordinated activation block for validator security fixes',
             format: 'nat',
-            default: 112270051,
+            default: 112241138,
             env: 'VALIDATOR_SECURITY_FIXES_TRANSITION_POINT',
         },
     },
