@@ -49,6 +49,57 @@ run_psql_quiet() {
     docker_compose exec -e PGOPTIONS="--client-min-messages=warning" pg psql -U "$APP_USER" -h 127.0.0.1 -d "$APP_DATABASE" "$@"
 }
 
+latest_sqitch_change() {
+    run_psql -t -c "SELECT change FROM sqitch.changes WHERE project = 'splinterlands-validator' ORDER BY committed_at DESC LIMIT 1" | xargs echo -n
+}
+
+# dump_snapshot_gz <output.sql.gz> <sqitch change>
+# Streams the snapshot schema into a gzip file, prefixed with the "-- to_change:" header the restore expects.
+# Compressing inside the pg container keeps the uncompressed dump off the docker exec pipe, and pigz uses
+# every core. The pg image installs pigz; containers built before that fall back to pigz on the host, then gzip.
+dump_snapshot_gz() {
+    local output="$1"
+    local change="$2"
+    local -a dump_cmd=(pg_dump
+        --no-owner --no-acl
+        --no-comments --no-publications --no-security-labels
+        --schema snapshot
+        --no-subscriptions --no-tablespaces --data-only
+        --host "127.0.0.1"
+        --username "$APP_USER"
+        "${APP_DATABASE}")
+
+    local ok=true
+    if docker_compose exec -T pg sh -c 'command -v pigz' >/dev/null 2>&1; then
+        echo "Compressing with pigz in the database container"
+        # shellcheck disable=SC2016 # expanded by bash inside the container
+        docker_compose exec -T -e PGPASSWORD="$APP_PASSWORD" -e SNAPSHOT_CHANGE="$change" pg \
+            bash -c 'set -o pipefail; { echo "-- to_change:$SNAPSHOT_CHANGE"; "$@"; } | pigz' bash "${dump_cmd[@]}" \
+            > "$output" || ok=false
+    elif command -v pigz >/dev/null 2>&1; then
+        echo "Compressing with pigz on the host (run './run.sh rebuild_service pg' to compress in the database container instead)"
+        (
+            set -o pipefail
+            {
+                echo "-- to_change:$change"
+                docker_compose exec -T -e PGPASSWORD="$APP_PASSWORD" pg "${dump_cmd[@]}"
+            } | pigz > "$output"
+        ) || ok=false
+    else
+        echo "Compressing with gzip in the database container (run './run.sh rebuild_service pg' to use the faster pigz)"
+        # shellcheck disable=SC2016 # expanded by bash inside the container
+        docker_compose exec -T -e PGPASSWORD="$APP_PASSWORD" -e SNAPSHOT_CHANGE="$change" pg \
+            bash -c 'set -o pipefail; { echo "-- to_change:$SNAPSHOT_CHANGE"; "$@"; } | gzip' bash "${dump_cmd[@]}" \
+            > "$output" || ok=false
+    fi
+
+    if [[ $ok != true ]]; then
+        rm -f "$output"
+        echo "Failed to dump snapshot to $output"
+        exit 1
+    fi
+}
+
 snapshot() {
     read -p "Creating a snapshot requires the validator to be stopped. Stop the validator? (y/n)" -n 1 -r
     echo    # (optional) move to a new line
@@ -64,30 +115,12 @@ snapshot() {
     # connect to the database and run the freshsnapshot() function
     run_psql -c "SELECT snapshot.freshsnapshot(TRUE);"
 
-    # dump the snapshot to a file
-    echo "Dumping snapshot to file"
-    docker_compose exec -e PGPASSWORD="$APP_PASSWORD" pg pg_dump \
-        --no-owner --no-acl \
-        --no-comments --no-publications --no-security-labels \
-        --schema snapshot \
-        --no-subscriptions --no-tablespaces --data-only \
-        --host "127.0.0.1" \
-        --username "$APP_USER" \
-        "${APP_DATABASE}" > snapshot.sql
-
-    # get the latest change from the sqitch.changes table with psql
-    CHANGE=$(run_psql -t -c "SELECT change FROM sqitch.changes WHERE project = 'splinterlands-validator' ORDER BY committed_at DESC LIMIT 1")
-    # trim whitespace from the change
-    CHANGE=$(echo "$CHANGE" | xargs echo -n)
+    CHANGE=$(latest_sqitch_change)
     echo "Latest change: $CHANGE"
-    # add to the beginning of the snapshot.sql file like -- to_change:$CHANGE
-    sed -i "1s/^/-- to_change:$CHANGE\n/" snapshot.sql
 
-    echo "Snapshot created. Zipping snapshot"
-    zip snapshot.zip snapshot.sql
-    echo "Snapshot zipped. You can find it in snapshot.zip"
-    rm snapshot.sql
-    echo "Snapshot process complete."
+    echo "Dumping snapshot to snapshot.sql.gz"
+    dump_snapshot_gz snapshot.sql.gz "$CHANGE"
+    echo "Snapshot created. You can find it in snapshot.sql.gz"
 
     # ask if they want to create a slim snapshot
     read -p "Would you like to create a slim snapshot as well? (y/n)" -n 1 -r
@@ -97,22 +130,9 @@ snapshot() {
         # run the snapshot.slimifysnapshot function - do this in a transaction so we don't ruin the main snapshot
         run_psql -c "BEGIN; SELECT snapshot.slimifysnapshot(); COMMIT;"
 
-        echo "Dumping slim snapshot to file"
-        docker_compose exec -e PGPASSWORD="$APP_PASSWORD" pg pg_dump \
-            --no-owner --no-acl \
-            --no-comments --no-publications --no-security-labels \
-            --schema snapshot \
-            --no-subscriptions --no-tablespaces --data-only \
-            --host "127.0.0.1" \
-            --username "$APP_USER" \
-            "${APP_DATABASE}" > slim_snapshot.sql
-
-        sed -i "1s/^/-- to_change:$CHANGE\n/" slim_snapshot.sql
-
-        echo "Slim snapshot dumped to slim_snapshot.sql"
-        zip slim_snapshot.zip slim_snapshot.sql
-        rm slim_snapshot.sql
-        echo "Slim snapshot zipped. You can find it in slim_snapshot.zip"
+        echo "Dumping slim snapshot to slim_snapshot.sql.gz"
+        dump_snapshot_gz slim_snapshot.sql.gz "$CHANGE"
+        echo "Slim snapshot created. You can find it in slim_snapshot.sql.gz"
     fi
 
     read -p "Would you like to start the validator again? (y/n)" -n 1 -r
@@ -129,25 +149,12 @@ snapshot_auto() {
     echo "Creating snapshot"
     run_psql -c "SELECT snapshot.freshsnapshot(TRUE);"
 
-    echo "Dumping snapshot to file"
-    docker_compose exec -e PGPASSWORD="$APP_PASSWORD" pg pg_dump \
-        --no-owner --no-acl \
-        --no-comments --no-publications --no-security-labels \
-        --schema snapshot \
-        --no-subscriptions --no-tablespaces --data-only \
-        --host "127.0.0.1" \
-        --username "$APP_USER" \
-        "${APP_DATABASE}" > snapshot.sql
-
-    CHANGE=$(run_psql -t -c "SELECT change FROM sqitch.changes WHERE project = 'splinterlands-validator' ORDER BY committed_at DESC LIMIT 1")
-    CHANGE=$(echo "$CHANGE" | xargs echo -n)
+    CHANGE=$(latest_sqitch_change)
     echo "Latest change: $CHANGE"
-    sed -i "1s/^/-- to_change:$CHANGE\n/" snapshot.sql
 
-    echo "Snapshot created. Zipping snapshot"
-    zip snapshot.zip snapshot.sql
-    rm snapshot.sql
-    echo "Snapshot zipped."
+    echo "Dumping snapshot to snapshot.sql.gz"
+    dump_snapshot_gz snapshot.sql.gz "$CHANGE"
+    echo "Snapshot created."
 
     echo "Starting validator"
     start "validator-silent"
@@ -378,7 +385,7 @@ update() {
 
 preinstall() {
     sudo apt update
-    sudo apt install -y curl git wget xz-utils
+    sudo apt install -y curl git wget xz-utils pigz
 }
 
 install_docker() {
@@ -461,7 +468,7 @@ help() {
     echo
     echo "Commands: "
     echo "    start [db | all | all-silent] - starts docker. the default just starts the validator. db starts only the database. all starts everything"
-    echo "    rebuild_service [service]     - rebuilds the service. service can be validator or ui"
+    echo "    rebuild_service [service]     - rebuilds the service. service can be validator, pg or ui"
     echo "    stop                          - stops docker"
     echo "    restart                       - runs stop + start"
     echo "    destroy                       - runs stop and deletes local database"

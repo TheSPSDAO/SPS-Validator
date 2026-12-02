@@ -3,6 +3,8 @@
 /snapshot.sql
 /snapshot.env
 /sqitch/downloaded-snapshot.zip
+snapshot.sql.gz
+slim_snapshot.sql.gz
 node_modules
 /.vscode/
 /dist/

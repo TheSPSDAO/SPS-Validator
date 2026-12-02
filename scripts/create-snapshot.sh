@@ -23,43 +23,41 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     echo "Slimify function executed successfully."
 fi
 
-echo "Creating snapshot.sql file..."
-PGPASSWORD=$PGPASSWORD pg_dump --no-owner --no-acl \
-  --no-comments --no-publications --no-security-labels \
-  --schema snapshot -T snapshot.snapshot_history -T snapshot.state \
-  -T snapshot.validator_transactions_backup -T snapshot.validator_transaction_players_backup \
-  -T snapshot.blocks_backup -T snapshot.balances_backup \
-  --no-subscriptions --no-tablespaces --data-only \
-  --host "${POSTGRES_HOST}" \
-  --username "${POSTGRES_USER}" \
-  "${POSTGRES_DB}" > snapshot.sql
-echo "Snapshot.sql file created successfully."
-
 # get the latest change from the sqitch.changes table with psql
 echo "Getting the latest change from the sqitch.changes table..."
 CHANGE=$(PGPASSWORD=$PGPASSWORD psql -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -t -c "SELECT change FROM sqitch.changes WHERE project = 'splinterlands-validator' ORDER BY committed_at DESC LIMIT 1")
 # trim whitespace from the change
 CHANGE=$(echo "$CHANGE" | xargs echo -n)
 echo "Latest change: $CHANGE"
-# add to the beginning of the snapshot.sql file like -- to_change:$CHANGE
-sed -i "1s/^/-- to_change:$CHANGE\n/" snapshot.sql
 
-echo "Snapshot created. You can find it in snapshot.sql"
-
-read -p "Would you like to zip the snapshot? (y/n)" -n 1 -r
-echo    # (optional) move to a new line
-
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    echo "Zipping snapshot"
-    zip snapshot.zip snapshot.sql
-    echo "Snapshot zipped. You can find it in snapshot.zip"
-
-    read -p "Would you like to remove the snapshot.sql file? (y/n)" -n 1 -r
-    echo    # (optional) move to a new line
-
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
-        rm snapshot.sql
-    fi
+# pigz writes standard gzip using every core; fall back to gzip when it isn't installed.
+if command -v pigz >/dev/null 2>&1; then
+  COMPRESSOR=pigz
+else
+  COMPRESSOR=gzip
 fi
 
-# get first line from the snapshot.sql file
+# Stream the "-- to_change:" header and the dump straight into the compressor, so the
+# uncompressed SQL never has to be written to disk.
+echo "Creating snapshot.sql.gz file (compressing with $COMPRESSOR)..."
+if ! (
+  set -o pipefail
+  {
+    echo "-- to_change:$CHANGE"
+    PGPASSWORD=$PGPASSWORD pg_dump --no-owner --no-acl \
+      --no-comments --no-publications --no-security-labels \
+      --schema snapshot -T snapshot.snapshot_history -T snapshot.state \
+      -T snapshot.validator_transactions_backup -T snapshot.validator_transaction_players_backup \
+      -T snapshot.blocks_backup -T snapshot.balances_backup \
+      --no-subscriptions --no-tablespaces --data-only \
+      --host "${POSTGRES_HOST}" \
+      --username "${POSTGRES_USER}" \
+      "${POSTGRES_DB}"
+  } | "$COMPRESSOR" > snapshot.sql.gz
+); then
+  rm -f snapshot.sql.gz
+  echo "Failed to create snapshot.sql.gz"
+  exit 1
+fi
+
+echo "Snapshot created. You can find it in snapshot.sql.gz"

@@ -64,11 +64,20 @@ function snapshot {
 
     Write-Host "Snapshot created. You can find it in snapshot.sql"
 
-    $response = Read-Host "Would you like to zip the snapshot? (y/n)"
+    $response = Read-Host "Would you like to gzip the snapshot? (y/n)"
     if ($response -match '^[Yy]$') {
-        Write-Host "Zipping snapshot"
-        Compress-Archive -Path snapshot.sql -DestinationPath snapshot.zip
-        Write-Host "Snapshot zipped. You can find it in snapshot.zip"
+        Write-Host "Compressing snapshot"
+        $source = [System.IO.File]::OpenRead((Join-Path $PWD "snapshot.sql"))
+        $target = [System.IO.File]::Create((Join-Path $PWD "snapshot.sql.gz"))
+        $gzip = New-Object System.IO.Compression.GZipStream($target, [System.IO.Compression.CompressionMode]::Compress)
+        try {
+            $source.CopyTo($gzip)
+        } finally {
+            $gzip.Dispose()
+            $target.Dispose()
+            $source.Dispose()
+        }
+        Write-Host "Snapshot compressed. You can find it in snapshot.sql.gz"
 
         $response = Read-Host "Would you like to remove the snapshot.sql file? (y/n)"
         if ($response -match '^[Yy]$') {

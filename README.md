@@ -60,7 +60,7 @@ You should still look through the manual setup steps so you understand how to st
 - Make sure you have `docker`, `docker-compose` and either wget or curl installed. (`./run.sh install_docker` and `./run.sh preinstall` on Linux)
 - If you're on Windows, WSL + Docker Desktop is recommended. See [installing WSL](https://learn.microsoft.com/en-us/windows/wsl/install) and [installing Docker Desktop](https://docs.docker.com/desktop/features/wsl/)
 - Copy .env-example to .env (`cp .env-example .env`) and change it accordingly
-- _(Optional)_ Either add `validator-data-latest.zip` into the `sqitch` folder or have it downloaded in the build step
+- _(Optional)_ Either add a snapshot as `validator-data-latest.zip` (the `SNAPSHOT_FILE` name) into the `sqitch` folder or have it downloaded in the build step. Gzip (`.sql.gz`) and legacy zip snapshots are both supported; the format is detected from the file contents, not the name.
 
 ### Manual Setup Instructions
 
@@ -123,9 +123,11 @@ Once those are set, you can run `./run.sh rebuild_service validator` to apply th
 You can take snapshots locally to take backups, and restore them without uploading them to the internet.
 
 - `./run.sh snapshot`: This will bring down your node while the snapshot runs.
-- You will get a `snapshot.zip` file in the git repositories root directory.
-- You can either upload this zip to a publicly accessible URL and share it, or just restore it locally.
-- To restore it locally, copy the `snapshot.zip` file into `./sqitch/validator-data-latest.zip`. (`cp ./snapshot.zip ./sqitch/validator-data-latest.zip`)
+- You will get a gzipped `snapshot.sql.gz` file in the git repositories root directory (and `slim_snapshot.sql.gz` if you chose to create a slim snapshot).
+- You can either upload this file to a publicly accessible URL and share it, or just restore it locally.
+- To restore it locally, copy the `snapshot.sql.gz` file to the `SNAPSHOT_FILE` path in the `sqitch` folder (`cp ./snapshot.sql.gz ./sqitch/validator-data-latest.zip` with the default `SNAPSHOT_FILE`). The restore detects gzip or zip from the file contents, so the file name doesn't matter.
+- Older `.zip` snapshots can still be restored, but new snapshots are only created as gzip.
+- Snapshots are compressed with `pigz` inside the database container, which is much faster than `gzip`. If your database container was built before `pigz` was added, the snapshot uses `pigz` on the host if it's installed, otherwise `gzip`. Run `./run.sh rebuild_service pg` to rebuild the database image with `pigz` (your data is kept).
 - `./run.sh replay local-snapshot`: use the local snapshot without being prompted. Alternatively, run `./run.sh replay` and enter "n" when it asks if you want to download a fresh snapshot.
 
 ### Commands Reference
