@@ -68,7 +68,7 @@ paths:
                   name: cursor_block_num
                   schema:
                       type: number
-                  description: The last block number of the previous page
+                  description: The last block number of the previous page. If no cursor or explicit block range is supplied, results are limited to the latest two transaction partition ranges.
                 - in: query
                   name: cursor_index
                   schema:
@@ -79,6 +79,18 @@ paths:
                   schema:
                       type: string
                       enum: ["asc", "desc"]
+                - in: query
+                  name: from_block_num
+                  schema:
+                      type: integer
+                      minimum: 0
+                  description: Inclusive start block for filtering. Must be provided with to_block_num; ranges may contain at most 864,000 blocks.
+                - in: query
+                  name: to_block_num
+                  schema:
+                      type: integer
+                      minimum: 0
+                  description: Inclusive end block for filtering. Must be provided with from_block_num; ranges may contain at most 864,000 blocks.
             responses:
                 200:
                     description: Successful operation
@@ -88,6 +100,8 @@ paths:
                                 type: array
                                 items:
                                     $ref: "#/components/schemas/Transaction"
+                400:
+                    description: Invalid or oversized block number range
 
     /balances:
         get:

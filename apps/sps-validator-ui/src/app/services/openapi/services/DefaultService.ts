@@ -53,9 +53,11 @@ export class DefaultService {
      * Get the transactions of the account
      * @param account Account name
      * @param limit The number of results to return
-     * @param cursorBlockNum The last block number of the previous page
+     * @param cursorBlockNum The last block number of the previous page. If no cursor or explicit block range is supplied, results are limited to the latest two transaction partition ranges.
      * @param cursorIndex The last transaction index in the block_num of the previous page
      * @param sort
+     * @param fromBlockNum Inclusive start block for filtering. Must be provided with to_block_num; ranges may contain at most 864,000 blocks.
+     * @param toBlockNum Inclusive end block for filtering. Must be provided with from_block_num; ranges may contain at most 864,000 blocks.
      * @returns Transaction Successful operation
      * @throws ApiError
      */
@@ -65,6 +67,8 @@ export class DefaultService {
         cursorBlockNum?: number,
         cursorIndex?: number,
         sort?: 'asc' | 'desc',
+        fromBlockNum?: number,
+        toBlockNum?: number,
     ): CancelablePromise<Array<Transaction>> {
         return __request(OpenAPI, {
             method: 'GET',
@@ -77,6 +81,11 @@ export class DefaultService {
                 'cursor_block_num': cursorBlockNum,
                 'cursor_index': cursorIndex,
                 'sort': sort,
+                'from_block_num': fromBlockNum,
+                'to_block_num': toBlockNum,
+            },
+            errors: {
+                400: `Invalid or oversized block number range`,
             },
         });
     }
@@ -102,7 +111,7 @@ export class DefaultService {
      * Gets balances of the token
      * Returns the list of accounts with a balance of the specified token.
      * @param token Name of the token
-     * @param limit The number of results to return
+     * @param limit The number of results to return, capped at 100.
      * @param skip The number of results to skip
      * @param systemAccounts Include system accounts?
      * @returns BalancesCount Successful operation
@@ -110,7 +119,7 @@ export class DefaultService {
      */
     public static getBalancesByToken(
         token: string,
-        limit?: number,
+        limit: number = 100,
         skip?: number,
         systemAccounts?: boolean,
     ): CancelablePromise<BalancesCount> {
@@ -131,7 +140,7 @@ export class DefaultService {
      * Gets balances of the token
      * Returns the list of accounts with a balance of the specified token.
      * @param token Name of the tokens. Can be specified multiple times to get balances for multiple tokens.
-     * @param limit The number of results to return
+     * @param limit The number of results to return, capped at 100.
      * @param skip The number of results to skip
      * @param systemAccounts Include system accounts?
      * @returns BalancesCount Successful operation
@@ -139,7 +148,7 @@ export class DefaultService {
      */
     public static getBalancesByTokens(
         token: string,
-        limit?: number,
+        limit: number = 100,
         skip?: number,
         systemAccounts?: boolean,
     ): CancelablePromise<BalancesCount> {
