@@ -1,7 +1,7 @@
 import { validateAccountName } from 'splinterlands-dhive-sl';
 
 export function isSystemAccount(value: string): boolean {
-    return /^\$[A-Z_]*$/.test(value);
+    return value.length <= 50 && /^\$[A-Z_]*$/.test(value);
 }
 
 export function isHiveAccount(value: string): boolean {

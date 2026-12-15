@@ -35,6 +35,23 @@ test.dbOnly('Lots of emoji for burn does not crash.', () => {
     return expect(fixture.opsHelper.processVirtualOp('burn', 'steemmonsters', emoji_payload)).resolves.toBeUndefined();
 });
 
+test.dbOnly('Overlong system account recipient in burn is ignored', async () => {
+    const recipient = `$${'A'.repeat(50)}`;
+    await fixture.testHelper.setDummyToken('steemmonsters', 100);
+
+    await expect(
+        fixture.opsHelper.processOp('burn', 'steemmonsters', {
+            account: 'steemmonsters',
+            to: recipient,
+            token: 'SPS',
+            qty: 10,
+        }),
+    ).resolves.toBeUndefined();
+
+    expect((await fixture.testHelper.getDummyToken('steemmonsters'))?.balance).toBe(100);
+    expect(await fixture.testHelper.getDummyToken(recipient)).toBeNull();
+});
+
 test.dbOnly('Simple burning via virtual operation', async () => {
     const amount = 700;
     const { burn_account, burned_ledger_account } = fixture.burnOpts;

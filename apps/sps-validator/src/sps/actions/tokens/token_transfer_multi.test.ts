@@ -145,6 +145,25 @@ test.dbOnly('System Account recipient in token_transfer_multi is accepted', asyn
     expect([balance1?.balance, balance2?.balance]).toStrictEqual([90, 10]);
 });
 
+test.dbOnly('Overlong system account recipient in token_transfer_multi is ignored', async () => {
+    const recipient = `$${'A'.repeat(50)}`;
+    await fixture.testHelper.setDummyToken('steemmonsters', 100);
+
+    await expect(
+        fixture.opsHelper.processOp('token_transfer_multi', 'steemmonsters', {
+            multi: [
+                {
+                    token: TOKENS.SPS,
+                    to: [{ name: recipient, qty: 10 }],
+                },
+            ],
+        }),
+    ).resolves.toBeUndefined();
+
+    expect((await fixture.testHelper.getDummyToken('steemmonsters'))?.balance).toBe(100);
+    expect(await fixture.testHelper.getDummyToken(recipient)).toBeNull();
+});
+
 test.dbOnly('Lower case system account recipient in token_transfer_multi is rejected', async () => {
     await fixture.testHelper.setDummyToken('steemmonsters', 100);
     await expect(

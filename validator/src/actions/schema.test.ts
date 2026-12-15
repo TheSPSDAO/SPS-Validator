@@ -73,3 +73,13 @@ describe('custom yup schema validation', () => {
         expect(schema.isValidSync(params)).toBe(isValid);
     });
 });
+
+describe('system account length validation', () => {
+    it.each([hiveUsernameOrSystemAccount, systemAccount])('accepts a system account at the database limit', (schema) => {
+        expect(schema.isValidSync(`$${'A'.repeat(49)}`)).toBe(true);
+    });
+
+    it.each([hiveUsernameOrSystemAccount, systemAccount])('rejects a system account over the database limit', (schema) => {
+        expect(schema.isValidSync(`$${'A'.repeat(50)}`)).toBe(false);
+    });
+});
