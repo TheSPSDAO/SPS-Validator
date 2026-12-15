@@ -6,7 +6,16 @@ import { Fixture as BaseFixture } from '../../__tests__/fixture';
 import { inject, injectable } from 'tsyringe';
 import { container } from '../../__tests__/test-composition-root';
 import { ConfigType } from '../convict-config';
-import { BalanceEntity, BlockEntity, ConfigEntity, LastBlockCache, Middleware, registerApiRoutes, StakingPoolRewardDebtEntity } from '@steem-monsters/splinterlands-validator';
+import {
+    BalanceEntity,
+    BlockEntity,
+    ConfigEntity,
+    LastBlockCache,
+    Middleware,
+    registerApiRoutes,
+    StakingPoolRewardDebtEntity,
+    TransactionEntity,
+} from '@steem-monsters/splinterlands-validator';
 import { registerSpsRoutes } from './sps';
 
 @injectable()
@@ -312,6 +321,61 @@ describe('Transactions Api', () => {
         for (const id of ids) {
             expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining(id)]));
         }
+    });
+
+    test.dbOnly('Account transactions without a cursor search only the latest two partitions', async () => {
+        await fixture.knex.raw(`
+            CREATE TABLE validator_transactions_test_568000
+            PARTITION OF validator_transactions FOR VALUES FROM (568000) TO (1000000);
+            CREATE TABLE validator_transactions_test_1000000
+            PARTITION OF validator_transactions FOR VALUES FROM (1000000) TO (1432000);
+            CREATE TABLE validator_transactions_test_1432000
+            PARTITION OF validator_transactions FOR VALUES FROM (1432000) TO (1864000);
+        `);
+
+        const account = 'partitionuser';
+        const transaction = (id: string, block_num: number): TransactionEntity => ({
+            id,
+            block_id: id,
+            prev_block_id: '',
+            type: 'token_transfer',
+            player: account,
+            data: null,
+            success: true,
+            error: null,
+            block_num,
+            index: 0,
+            created_date: null,
+            result: null,
+        });
+        await fixture.handle.query(TransactionEntity).insertItems([transaction('oldest', 568001), transaction('previous', 1000001), transaction('latest', 1432001)]);
+        await fixture.testHelper.insertDummyBlock(1432001, 'latest', 'test');
+        fixture.lastBlockCache.update({ block_num: 1432001, block_id: 'latest', block_time: new Date() });
+
+        const firstPage = await fixture.request.get(`/account/${account}/transactions`);
+        expect(firstPage.body.map(({ id }: TransactionEntity) => id)).toEqual(['latest', 'previous']);
+
+        const nextPage = await fixture.request.get(`/account/${account}/transactions`).query({
+            cursor_block_num: 1432001,
+            cursor_index: 0,
+            sort: 'desc',
+        });
+        expect(nextPage.body.map(({ id }: TransactionEntity) => id)).toEqual(['previous', 'oldest']);
+
+        const range = await fixture.request.get(`/account/${account}/transactions`).query({
+            from_block_num: 568001,
+            to_block_num: 1000001,
+        });
+        expect(range.body.map(({ id }: TransactionEntity) => id)).toEqual(['previous', 'oldest']);
+
+        const incompleteRange = await fixture.request.get(`/account/${account}/transactions`).query({ from_block_num: 568001 });
+        expect(incompleteRange.status).toBe(400);
+
+        const oversizedRange = await fixture.request.get(`/account/${account}/transactions`).query({
+            from_block_num: 1,
+            to_block_num: 864001,
+        });
+        expect(oversizedRange.status).toBe(400);
     });
 });
 

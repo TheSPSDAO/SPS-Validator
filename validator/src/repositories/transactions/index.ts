@@ -1,6 +1,11 @@
 import { TokenTransfer } from './Transaction';
 import { BaseRepository, Handle, Trx, TransactionEntity as TransactionEntity } from '../../db/tables';
 
+// Keep this in sync with p_interval in sqitch/deploy/partitions.sql.
+const TRANSACTION_PARTITION_BLOCKS = 432_000;
+const DEFAULT_LOOKBACK_PARTITIONS = 2;
+export const MAX_TRANSACTION_BLOCK_RANGE = TRANSACTION_PARTITION_BLOCKS * DEFAULT_LOOKBACK_PARTITIONS;
+
 type TransactionRow = {
     id: string;
     block_id: string;
@@ -103,8 +108,23 @@ export class TransactionRepository_ extends BaseRepository {
         return this.query(TransactionEntity, trx).where('id', transactionId).getFirstOrNull();
     }
 
-    async lookupByAccount(account: string, limit?: number, sort?: 'asc' | 'desc', cursor?: [number, number], trx?: Trx): Promise<TransactionEntity[]> {
+    async lookupByAccount(
+        account: string,
+        limit?: number,
+        sort?: 'asc' | 'desc',
+        cursor?: [number, number],
+        trx?: Trx,
+        latestBlockNum?: number,
+        blockNumRange?: [number, number],
+    ): Promise<TransactionEntity[]> {
         const query = this.query(TransactionEntity, trx).where('player', account);
+
+        if (blockNumRange) {
+            query.where('block_num', '>=', blockNumRange[0]).where('block_num', '<=', blockNumRange[1]);
+        } else if (!cursor && latestBlockNum !== undefined && Number.isFinite(latestBlockNum)) {
+            const oldestBlock = latestBlockNum - TRANSACTION_PARTITION_BLOCKS * DEFAULT_LOOKBACK_PARTITIONS;
+            query.where('block_num', '>', oldestBlock);
+        }
 
         if (sort === 'desc') {
             query.orderBy('block_num', 'desc').orderBy('index', 'asc');

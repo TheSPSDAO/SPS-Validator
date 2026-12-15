@@ -4,7 +4,7 @@ import { ValidatorRepository } from '../entities/validator/validator';
 import { ValidatorVoteRepository } from '../entities/validator/validator_vote';
 import { HiveAccountRepository } from '../entities/account/hive_account';
 import { enableHealthChecker } from './health';
-import { TransactionRepository_ } from '../repositories/transactions';
+import { MAX_TRANSACTION_BLOCK_RANGE, TransactionRepository_ } from '../repositories/transactions';
 import { Trx } from '../db/tables';
 import { PriceFeedConsumer, PriceFeedError } from '../utilities/price_feed';
 import { BlockRepository as BlockRepository_, LastBlockCache } from '../entities/block';
@@ -424,17 +424,35 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
             const account = req.params.account;
             const trxStarter = req.resolver.resolve(TransactionStarter);
             const TransactionRepository = req.resolver.resolve(TransactionRepository_);
+            const lastBlockCache = req.resolver.resolve<LastBlockCache>(LastBlockCache);
             const MAX = 100;
             const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : undefined;
             const sort = typeof req.query.sort === 'string' ? req.query.sort : undefined;
             const cursorBlockNum = typeof req.query.cursor_block_num === 'string' ? req.query.cursor_block_num : undefined;
             const cursorIndex = typeof req.query.cursor_index === 'string' ? req.query.cursor_index : undefined;
+            const fromBlockNum = req.query.from_block_num;
+            const toBlockNum = req.query.to_block_num;
+            let blockNumRange: [number, number] | undefined;
+            if (fromBlockNum !== undefined || toBlockNum !== undefined) {
+                if (typeof fromBlockNum !== 'string' || typeof toBlockNum !== 'string' || !/^\d+$/.test(fromBlockNum) || !/^\d+$/.test(toBlockNum)) {
+                    res.status(400).json({ error: 'from_block_num and to_block_num must be provided as non-negative integers' });
+                    return;
+                }
+
+                const from = Number(fromBlockNum);
+                const to = Number(toBlockNum);
+                if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to < from || to - from + 1 > MAX_TRANSACTION_BLOCK_RANGE) {
+                    res.status(400).json({ error: `block number range must be ordered and no wider than ${MAX_TRANSACTION_BLOCK_RANGE} blocks` });
+                    return;
+                }
+                blockNumRange = [from, to];
+            }
             const cursor = cursorBlockNum && cursorIndex ? ([parseInt(cursorBlockNum, 10), parseInt(cursorIndex, 10)] as [number, number]) : undefined;
             await trxStarter.withTransaction(TransactionMode.Reporting, async (trx?: Trx) => {
                 const realLimit = limit && !isNaN(limit) ? Math.min(limit, MAX) : MAX;
                 const realCursor = !cursor || cursor.some((x) => isNaN(x)) ? undefined : cursor;
                 const realSort = sort === 'asc' ? 'asc' : 'desc';
-                res.json(await TransactionRepository.lookupByAccount(account, realLimit, realSort, realCursor, trx));
+                res.json(await TransactionRepository.lookupByAccount(account, realLimit, realSort, realCursor, trx, lastBlockCache.value?.block_num, blockNumRange));
             });
         } catch (err) {
             next(err);
