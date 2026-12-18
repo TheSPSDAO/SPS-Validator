@@ -90,6 +90,15 @@ test.dbOnly('check_in_validator succeeds', async () => {
     expect(runningLicenses?.balance).toBe(1);
 });
 
+test.dbOnly('check_in_validator with a NUL version is rejected before any write', async () => {
+    const block_num = rewards_paused_until_block + 1;
+    await fixture.testHelper.insertDummyBlock(block_num - 1, 'abc', 'steemmonsters');
+    await fixture.testHelper.setDummyToken('steemmonsters', 1, TOKENS.ACTIVATED_LICENSE);
+    const payload = { block_num: block_num - 1, hash: sha256('abcsteemmonsters'), version: 'a\0b' };
+    await expect(fixture.opsHelper.processOp('check_in_validator', 'steemmonsters', payload, { block_num })).resolves.toBeUndefined();
+    expect(await fixture.testHelper.getCheckIn('steemmonsters')).toBeFalsy();
+});
+
 test.dbOnly('check_in_validator fails for non-validator', async () => {
     const block_num = rewards_paused_until_block + 1;
     const block_hash = 'abc';

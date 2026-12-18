@@ -63,6 +63,20 @@ test.dbOnly('Existing block works', async () => {
     expect(result?.validation_tx).toEqual('proper_validate_block');
 });
 
+test.dbOnly('Existing block with a NUL version is rejected before any write', async () => {
+    await fixture.testHelper.insertDummyBlock(11, 'my-hash', 'steemmonsters2');
+    await expect(
+        fixture.opsHelper.processOp(
+            'validate_block',
+            'steemmonsters2',
+            { block_num: 11, hash: 'my-hash', version: 'a\0b' },
+            { transaction: 'nul_version', block_reward: [10, 'SPS'] },
+        ),
+    ).resolves.toBeUndefined();
+    expect((await fixture.testHelper.blockForBlockNumber(11))?.validation_tx).toBeFalsy();
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2', 'SPS'))?.balance ?? 0).toEqual(0);
+});
+
 test.dbOnly('Existing block resets consecutive missed blocks', async () => {
     const blockNum = transitionPoints!.transition_points.adjust_token_distribution_strategy + 10;
     await fixture.testHelper.insertDummyBlock(blockNum, 'my-hash', 'steemmonsters3');

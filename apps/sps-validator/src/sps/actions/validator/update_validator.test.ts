@@ -3,6 +3,7 @@ import { inject, injectable } from 'tsyringe';
 import { Fixture as BaseFixture } from '../../../__tests__/action-fixture';
 import { container } from '../../../__tests__/test-composition-root';
 import { ValidatorRepository } from '@steem-monsters/splinterlands-validator';
+import { TransitionCfg } from '../../features/transition';
 
 @injectable()
 class Fixture extends BaseFixture {
@@ -41,6 +42,8 @@ afterAll(async () => {
     await fixture.dispose();
 });
 
+afterEach(() => jest.restoreAllMocks());
+
 test.dbOnly('Garbage data for update_validator does not crash.', () => {
     return expect(fixture.opsHelper.processOp('update_validator', 'steemmonsters', garbage_payload)).resolves.toBeUndefined();
 });
@@ -75,6 +78,36 @@ test.dbOnly('Oversized post_url is rejected without stopping the block', async (
     expect(await fixture.Validator.lookup('steemmonsters7', 0)).toBeFalsy();
 });
 
+test.dbOnly.each(['post_url', 'api_url'])('NUL in %s is rejected before the transition', async (field) => {
+    await fixture.opsHelper.processOp('update_validator', 'steemmonsters7', {
+        is_active: true,
+        [field]: 'https://example.test/a\0b',
+    });
+    expect(await fixture.Validator.lookup('steemmonsters7', 0)).toBeNull();
+});
+
+test.dbOnly('Validator URL policy starts at the configured height without changing historical registrations', async () => {
+    const activation = 113_000_000;
+    jest.replaceProperty(container.resolve<TransitionCfg>(TransitionCfg).transition_points, 'validator_input_safety', activation);
+    const rejected = [{ post_url: 'ftp://example.test' }, { api_url: 'ftp://example.test' }, { api_url: 'https://' + 'a'.repeat(1017) }];
+    for (const [index, urls] of rejected.entries()) {
+        await fixture.opsHelper.processOp('update_validator', 'steemmonsters7', { is_active: true, ...urls }, { block_num: activation, transaction: `reject-url-${index}` });
+        expect(await fixture.Validator.lookup('steemmonsters7', activation)).toBeNull();
+    }
+
+    await fixture.opsHelper.processOp(
+        'update_validator',
+        'steemmonsters7',
+        { is_active: true, post_url: 'ftp://example.test', api_url: 'https://' + 'a'.repeat(1017) },
+        { block_num: activation - 1, transaction: 'legacy-url' },
+    );
+    expect(await fixture.Validator.lookup('steemmonsters7', activation - 1)).toMatchObject({ post_url: 'ftp://example.test' });
+
+    const base = 'https://example.test/';
+    const api_url = base + 'a'.repeat(1024 - base.length);
+    await fixture.opsHelper.processOp('update_validator', 'steemmonsters7', { is_active: true, post_url: null, api_url }, { block_num: activation, transaction: 'valid-api-url' });
+    expect(await fixture.Validator.lookup('steemmonsters7', activation)).toMatchObject({ post_url: null, api_url });
+});
 test.dbOnly('Post URL limit counts Unicode characters and permits trailing spaces', async () => {
     const url = '😀'.repeat(1024);
     await fixture.opsHelper.processOp('update_validator', 'steemmonsters7', {

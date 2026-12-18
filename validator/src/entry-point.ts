@@ -171,9 +171,11 @@ export class EntryPoint<T extends Resolver & Container, S extends Synchronisatio
                 for await (const head of this.stream.streamHead()) {
                     headBlockObserver.headBlockNum = head;
                 }
+                if (!this.shouldStop) {
+                    throw new Error('Hive head block stream ended unexpectedly.');
+                }
             })().catch((e) => {
                 console.error('Error while streaming head numbers', e);
-                // Streaming doesn't seem to error ever, which is nice job by the dhive people I guess.
                 process.exit(5);
             });
         }

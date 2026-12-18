@@ -42,6 +42,22 @@ function isEmptyOrValidAccount(value: string | undefined): boolean {
 export const hiveUsernameOrSystemAccount = string()
     .test('account_validation', 'The following input is not a system or hive account.', (v) => isEmptyOrValidAccountOrValidSystemAccount(v))
     .strict();
+export function fitsDatabaseString(value: string, maximum?: number): boolean {
+    // PostgreSQL varchar counts Unicode code points and permits excess trailing spaces.
+    return !value.includes('\0') && (maximum === undefined || Array.from(value.replace(/ +$/, '')).length <= maximum);
+}
+
+const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+/**
+ * Whether PostgreSQL JSONB accepts this value once serialized: it rejects \u0000 and unpaired surrogate escapes in keys and strings.
+ */
+export function fitsDatabaseJson(value: unknown): boolean {
+    if (typeof value === 'string') return !value.includes('\0') && !loneSurrogate.test(value);
+    if (value === null || typeof value !== 'object') return true;
+    return Object.entries(value).every(([key, child]) => fitsDatabaseJson(key) && fitsDatabaseJson(child));
+}
+
 export const token = string().strict().required();
 
 // TODO: Arbitrarily chosen, but it should fit in a NUMERIC(14, 3)

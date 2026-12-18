@@ -19,6 +19,8 @@ export const TransitionPointDescriptions = {
     token_quantity_precision: 'Requires submitted token quantities to be representable at three decimal places and activates shop purchase pricing safeguards.',
     validator_security_fixes:
         'Activates strict rental fulfillment metadata, batch promise cancellation, bytewise validator ranking for vote ties, and transaction, unstaking, and price-feed submission safeguards.',
+    validator_input_safety:
+        'Requires HTTP(S) validator URLs, limits API URL length, rejects NUL characters in transfer memos, disables delegation offer batch fills, and activates the validator selection fallback.',
 } as const;
 
 export type TransitionPoints = {

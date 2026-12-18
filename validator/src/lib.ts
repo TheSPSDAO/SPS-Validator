@@ -19,7 +19,7 @@ export type { TokenSupportEntry, token, payout } from './utilities/token_support
 export { ValidationError, ErrorType } from './entities/errors';
 export type { ActionIdentifier, LogObj } from './entities/errors';
 export { PluginDispatcher, PluginDispatcherBuilder, type Plugin } from './libs/plugin';
-export { registerApiRoutes } from './api';
+export { registerApiRoutes, parsePagination } from './api';
 export { enableHealthChecker } from './api/health';
 export { CollectedSynchronisationPoint, SynchronisationClosure } from './sync';
 export type { SynchronisationPoint, SynchronisationConfig } from './sync/type';
