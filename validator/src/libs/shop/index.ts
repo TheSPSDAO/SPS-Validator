@@ -292,26 +292,23 @@ export class Shop<Cookie = void> {
         }
     }
 
-    private async getConversionPrice(token: string, time: Date, cookie?: Cookie, action?: { aid: ActionIdentifier; blockNum: number }) {
+    private async getConversionPrice(token: string, time: Date, aid: ActionIdentifier, cookie?: Cookie, blockNum?: number) {
         let pricepoint: number | undefined;
         try {
-            pricepoint = action ? await this.consumer.getPriceAtPoint(token, time, cookie, action.blockNum) : await this.consumer.getPriceAtPoint(token, time, cookie);
+            pricepoint = blockNum === undefined ? await this.consumer.getPriceAtPoint(token, time, cookie) : await this.consumer.getPriceAtPoint(token, time, cookie, blockNum);
         } catch (e: unknown) {
             // Swallow PriceFeedError and leave pricepoint undefined
             if (!(e instanceof PriceFeedError)) {
                 throw e;
             }
         }
-        if (!pricepoint || pricepoint <= 0 || (action && !Number.isFinite(pricepoint))) {
-            if (action) {
-                throw new SaleError(`Shop did not find a valid price for token ${token}.`, action.aid, ErrorType.SaleOfferMismatch);
-            }
-            throw new ShopError(`Shop did not find a valid price for token ${token} at time ${time}.`);
+        if (!pricepoint || pricepoint <= 0 || (blockNum !== undefined && !Number.isFinite(pricepoint))) {
+            throw new SaleError(`Shop did not find a valid price for token ${token}.`, aid, ErrorType.SaleOfferMismatch);
         }
         return pricepoint;
     }
 
-    private async normalizePriceEntry(entry: PriceEntry, time: Date, saleQty: number, cookie?: Cookie) {
+    private async normalizePriceEntry(entry: PriceEntry, time: Date, saleQty: number, aid: ActionIdentifier, cookie?: Cookie) {
         if (entry.currency !== 'USD') {
             return {
                 ...entry,
@@ -322,7 +319,7 @@ export class Shop<Cookie = void> {
             return {
                 ...entry,
                 currency: entry.accepted_currency,
-                amount: saleQty * (entry.amount / (await this.getConversionPrice(entry.accepted_currency, time, cookie))),
+                amount: saleQty * (entry.amount / (await this.getConversionPrice(entry.accepted_currency, time, aid, cookie))),
             };
         } else {
             throw new ShopError(`Shop cannot process a sale that has solely USD listed as currency.`);
@@ -425,7 +422,7 @@ export class Shop<Cookie = void> {
                     throw new ShopError(`Shop cannot process a sale that has solely USD listed as currency.`);
                 }
                 currency = entry.accepted_currency;
-                const rate = await this.getConversionPrice(currency, block.block_time, cookie, { aid, blockNum: block.block_num });
+                const rate = await this.getConversionPrice(currency, block.block_time, aid, cookie, block.block_num);
                 // Round the converted cost up to the next 0.001 token.
                 const scaled = amount.shiftedBy(3);
                 const units = scaled.dividedToIntegerBy(rate);
@@ -545,7 +542,7 @@ export class Shop<Cookie = void> {
             priceReports.push(...finalPrice.flatMap(priceReport));
         } else {
             for (const pe of this.applyDiscount(claimedDiscount, item, aid, sale.qty)) {
-                const price = await this.normalizePriceEntry(pe, now, sale.qty, cookie);
+                const price = await this.normalizePriceEntry(pe, now, sale.qty, aid, cookie);
                 finalPrice.push(price);
                 priceReports.push(...priceReport(price));
             }

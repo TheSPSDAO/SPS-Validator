@@ -5,6 +5,7 @@ import {
     ErrorType,
     EventLog,
     OperationData,
+    Schema,
     Trx,
     ValidationError,
     ValidatorRepository,
@@ -72,6 +73,10 @@ export class ValidateBlockAction extends Action<typeof validate_block.actionSche
         // this should _never_ happen
         if (!validator) {
             throw new ValidationError('Validator not found.', this, ErrorType.AccountNotKnown);
+        }
+        // Checked before any write; storing this version would otherwise fail inside PostgreSQL and halt the node.
+        if (!Schema.fitsDatabaseString(this.params.version)) {
+            throw new ValidationError('Version must not contain NUL characters.', this, ErrorType.InvalidDatabaseString);
         }
 
         const reward_account = validator.reward_account ?? this.op.account;

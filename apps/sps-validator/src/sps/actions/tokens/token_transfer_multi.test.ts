@@ -69,6 +69,46 @@ test.dbOnly('token_transfer_multi preserves legacy quantities until the precisio
     expect((await fixture.testHelper.getDummyToken('steemmonsters'))?.balance).toBe(8.765);
 });
 
+test.dbOnly('token_transfer_multi rejects NUL memos from the input safety block', async () => {
+    const activation = 113_000_000;
+    jest.replaceProperty(transitionPoints.transition_points, 'validator_input_safety', activation);
+    await fixture.testHelper.setDummyToken('steemmonsters', 10);
+    await fixture.testHelper.setHiveAccount('steemmonsters2');
+    const transfer = (memo: string, block_num: number, transaction: string) =>
+        fixture.opsHelper.processOp(
+            'token_transfer_multi',
+            'steemmonsters',
+            { multi: [{ token: TOKENS.SPS, to: [{ name: 'steemmonsters2', qty: 1, memo }] }] },
+            { block_num, transaction },
+        );
+
+    await transfer('legacy\0memo', activation - 1, 'legacy-memo');
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(1);
+    await transfer('bad\0memo', activation, 'bad-memo');
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(1);
+    await transfer('fine memo', activation, 'good-memo');
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(2);
+});
+
+test.dbOnly('token_transfer_multi rejects ledger types that do not fit balance_history', async () => {
+    await fixture.testHelper.setDummyToken('steemmonsters', 10);
+    await fixture.testHelper.setHiveAccount('steemmonsters2');
+    const transfer = (types: { type?: string; recipientType?: string }, transaction: string) =>
+        fixture.opsHelper.processOp(
+            'token_transfer_multi',
+            'steemmonsters',
+            { type: types.type, multi: [{ token: TOKENS.SPS, to: [{ name: 'steemmonsters2', qty: 1, type: types.recipientType }] }] },
+            { transaction },
+        );
+
+    await expect(transfer({ type: 'a'.repeat(51) }, 'long-type')).resolves.toBeUndefined();
+    await expect(transfer({ recipientType: 'a\0b' }, 'nul-type')).resolves.toBeUndefined();
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance ?? 0).toBe(0);
+    // Only the effective type is stored, and PostgreSQL drops trailing spaces beyond the width.
+    await transfer({ type: 'a\0b', recipientType: '🌱'.repeat(50) + ' ' }, 'fitting-type');
+    expect((await fixture.testHelper.getDummyToken('steemmonsters2'))?.balance).toBe(1);
+});
+
 test.dbOnly('Multiple token_transfer_multi.', async () => {
     await fixture.testHelper.setDummyToken('steemmonsters', 100);
     await fixture.testHelper.setHiveAccount('steemmonsters2');

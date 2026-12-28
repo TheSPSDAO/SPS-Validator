@@ -1,7 +1,8 @@
-import { OperationData, ValidatorRepository, Action, Trx, EventLog, HiveAccountRepository, ValidationError, ErrorType } from '@steem-monsters/splinterlands-validator';
+import { OperationData, ValidatorRepository, Action, Trx, EventLog, HiveAccountRepository, ValidationError, ErrorType, Schema } from '@steem-monsters/splinterlands-validator';
 import { update_validator } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
 import { SpsValidatorLicenseManager } from '../../features/validator';
+import { TransitionManager } from '../../features/transition';
 import { ValidatorEntry } from 'validator/src/entities/validator/validator';
 
 export class UpdateValidatorAction extends Action<typeof update_validator.actionSchema> {
@@ -12,6 +13,7 @@ export class UpdateValidatorAction extends Action<typeof update_validator.action
         private readonly validatorRepository: ValidatorRepository,
         private readonly accountRepository: HiveAccountRepository,
         private readonly licenseManager: SpsValidatorLicenseManager,
+        private readonly transitions: TransitionManager,
     ) {
         super(update_validator, op, data, index);
     }
@@ -27,9 +29,17 @@ export class UpdateValidatorAction extends Action<typeof update_validator.action
                 throw new ValidationError('reward_account cannot be the same as the validator account', this, ErrorType.DuplicateAccount);
             }
         }
-        // PostgreSQL ignores trailing spaces when enforcing varchar limits.
-        if (this.params.post_url && Array.from(this.params.post_url.replace(/ +$/, '')).length > 1024) {
-            throw new ValidationError('post_url exceeds the database limit of 1024 characters.', this, ErrorType.InvalidValidatorUrl);
+        const strict = this.transitions.isTransitioned('validator_input_safety', this.op.block_num);
+        for (const field of ['post_url', 'api_url'] as const) {
+            const url = this.params[field];
+            if (!url) continue;
+            const maximum = field === 'post_url' ? 1024 : undefined;
+            if (!Schema.fitsDatabaseString(url, maximum)) {
+                throw new ValidationError(`${field} contains a NUL character or exceeds its database limit.`, this, ErrorType.InvalidValidatorUrl);
+            }
+            if (strict && (!/^https?:\/\//i.test(url) || (field === 'api_url' && Array.from(url).length > 1024))) {
+                throw new ValidationError(`${field} must be an HTTP(S) URL${field === 'api_url' ? ' of at most 1024 characters' : ''}.`, this, ErrorType.InvalidValidatorUrl);
+            }
         }
         return true;
     }
@@ -91,5 +101,5 @@ export class UpdateValidatorAction extends Action<typeof update_validator.action
     }
 }
 
-const Builder = MakeActionFactory(UpdateValidatorAction, ValidatorRepository, HiveAccountRepository, SpsValidatorLicenseManager);
+const Builder = MakeActionFactory(UpdateValidatorAction, ValidatorRepository, HiveAccountRepository, SpsValidatorLicenseManager, TransitionManager);
 export const Router = MakeRouter(update_validator.action_name, Builder);

@@ -216,10 +216,15 @@ paths:
                   name: limit
                   schema:
                       type: integer
+                      minimum: 0
+                      default: 100
+                  description: Page size. Values above 100 are capped at 100.
                 - in: query
                   name: skip
                   schema:
                       type: integer
+                      minimum: 0
+                      default: 0
                 - in: query
                   name: search
                   schema:
@@ -235,6 +240,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: "#/components/schemas/Validators"
+                400:
+                    description: Invalid pagination
 
     /validator:
         get:
@@ -587,12 +594,16 @@ paths:
                 - in: query
                   name: limit
                   schema:
-                      type: number
-                  description: The number of results to return
+                      type: integer
+                      minimum: 0
+                      default: 100
+                  description: Page size. Values above 100 are capped at 100.
                 - in: query
                   name: skip
                   schema:
-                      type: number
+                      type: integer
+                      minimum: 0
+                      default: 0
                   description: The number of results to skip
                 - in: query
                   name: systemAccounts
@@ -606,6 +617,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: "#/components/schemas/BalancesCount"
+                400:
+                    description: Invalid pagination
 
     /extensions/transitions:
         get:

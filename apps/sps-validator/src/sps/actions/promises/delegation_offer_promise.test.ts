@@ -1727,3 +1727,47 @@ describe('cancel_promise_multi', () => {
         expect((await fixture.testHelper.getDummyToken(lender, TOKENS.SPSP_OUT))?.balance).toBe(100);
     });
 });
+
+describe('database-unsafe promise strings', () => {
+    test.dbOnly('are rejected at the point where they would otherwise halt the node', async () => {
+        const block_num = transitionPoints.transition_points.delegation_offer_block + 10;
+        const offer = { token: TOKENS.SPSP, qty: 100, lender, price: 0.001 };
+        await fixture.testHelper.setStaked(lender, 1000);
+
+        for (const [transaction, params] of [
+            ['tx-nul-param', { ...offer, note: 'a\0b' }],
+            ['tx-nul-key', { ...offer, ['a\0b']: true }],
+            ['tx-lone-surrogate', { ...offer, note: 'a\ud800' }],
+        ] as const) {
+            await expect(
+                fixture.opsHelper.processOp('create_promise', lender, { type: 'delegation_offer', controllers: [controller], params }, { block_num, transaction }),
+            ).resolves.toBeUndefined();
+            expect(await fixture.testHelper.getPromise('delegation_offer', transaction)).toBeNull();
+        }
+        await expect(
+            fixture.opsHelper.processOp(
+                'create_promise',
+                lender,
+                { type: 'delegation_offer', controllers: ['a\0b'], params: offer },
+                { block_num, transaction: 'tx-nul-controller' },
+            ),
+        ).resolves.toBeUndefined();
+        expect(await fixture.testHelper.getPromise('delegation_offer', 'tx-nul-controller')).toBeNull();
+
+        const txId = 'tx-offer';
+        await fixture.opsHelper.processOp('create_promise', lender, { type: 'delegation_offer', controllers: [controller], params: offer }, { block_num, transaction: txId });
+        const metadata = { borrower, qty: 100, rental_id: 'a\0b', expiration_blocks: 100 };
+        const ops: [string, Record<string, unknown>][] = [
+            ['fulfill_promise', { type: 'delegation_offer', id: txId, metadata }],
+            ['fulfill_promise', { type: 'delegation_offer', id: 'a\0b', metadata: { ...metadata, rental_id: 'rental' } }],
+            ['fulfill_promise_multi', { type: 'delegation_offer', ids: ['a\0b'], metadata: { ...metadata, rental_id: 'rental' } }],
+            ['cancel_promise', { type: 'delegation_offer', id: 'a\0b' }],
+            ['create_promise', { type: 'delegation_offer', controllers: [controller], params: { ...offer, lender: other_account, source_promise_id: 'a\0b' } }],
+        ];
+        for (const [index, [method, payload]] of ops.entries()) {
+            await expect(fixture.opsHelper.processOp(method, controller, payload, { block_num, transaction: `tx-unsafe-${index}` })).resolves.toBeUndefined();
+        }
+        expect(await fixture.testHelper.getPromise('delegation_offer', txId)).toMatchObject({ status: 'open', params: { qty_remaining: 100 } });
+        expect((await fixture.testHelper.getDummyToken(borrower, TOKENS.SPSP_IN))?.balance ?? 0).toBe(0);
+    });
+});

@@ -5,7 +5,7 @@ import { MakeActionFactory, MakeRouter } from '../utils';
 import { TransitionManager } from '../../features/transition';
 
 export function isValidTokenTransferKey(key: unknown): key is string {
-    if (typeof key !== 'string' || key.length === 0 || key.length > 64) {
+    if (typeof key !== 'string' || key.length === 0 || key.length > 64 || key.includes('\0')) {
         return false;
     }
     return true;

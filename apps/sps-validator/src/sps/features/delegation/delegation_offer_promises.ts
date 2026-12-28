@@ -21,6 +21,7 @@ export class SpsDelegationOfferPromiseHandler extends DelegationOfferPromiseHand
         const opts: DelegationOfferPromiseHandlerOpts = {
             delegation_promise_account: '$DELEGATION_PROMISES',
             useStrictRentalMetadata: (blockNum) => transitions.isTransitioned('validator_security_fixes', blockNum),
+            disableBatchFills: (blockNum) => transitions.isTransitioned('validator_input_safety', blockNum),
         };
         super(opts, delegationManager, rentalDelegationRepository, promiseRepository, configLoader);
     }

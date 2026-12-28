@@ -23,6 +23,8 @@ export enum ErrorType {
     DuplicateTransferKey = 117,
     InvalidTransferKey = 118,
     InvalidAccountLength = 119,
+    InvalidTransferMemo = 120,
+    InvalidDatabaseString = 121,
     ActiveUnstaking = 132,
     NoStakingToken = 141,
     NoActiveUnstaking = 142,

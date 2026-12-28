@@ -16,7 +16,7 @@ import {
 import { DelegationManager } from './delegation_manager';
 import { ErrorType, ValidationError } from '../../entities/errors';
 import { object, number, string } from 'yup';
-import { token, qty, hiveAccount } from '../../actions/schema';
+import { token, qty, hiveAccount, fitsDatabaseString } from '../../actions/schema';
 import { RentalDelegationRepository } from '../../entities/rental/rental_delegation';
 import { PromiseRepository } from '../../entities/promises/promise';
 import { ReadOnlyWatcher } from '../../config';
@@ -37,6 +37,7 @@ export const DelegationRentalWatch: unique symbol = Symbol('DelegationRentalWatc
 export type DelegationOfferPromiseHandlerOpts = {
     delegation_promise_account: string;
     useStrictRentalMetadata?: (blockNum: number) => boolean;
+    disableBatchFills?: (blockNum: number) => boolean;
     /**
      * Default qty_divisor if config watch is not provided or doesn't have a value.
      */
@@ -187,6 +188,9 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
             }
 
             // Look up the source promise to verify controller authority
+            if (!fitsDatabaseString(params.source_promise_id)) {
+                return Result.Err(new ValidationError('source_promise_id must not contain NUL characters.', action, ErrorType.InvalidDatabaseString));
+            }
             const sourcePromise = await this.promiseRepository.getPromiseByTypeAndId('delegation_offer', params.source_promise_id, trx);
             if (!sourcePromise) {
                 return Result.Err(new ValidationError(`Source promise ${params.source_promise_id} not found.`, action, ErrorType.InvalidPromise));
@@ -253,7 +257,7 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
     // ─── FULFILL (single) ──────────────────────────────────────────────────────
     // A borrower has been matched for a partial or full fill.
 
-    override async validateFulfillPromise(request: HandlerFulfillPromiseRequest, promise: PromiseEntity, action: IAction, trx?: Trx): Promise<Result<void, Error>> {
+    private async validateFill(request: HandlerFulfillPromiseRequest, promise: PromiseEntity, action: IAction, trx?: Trx): Promise<Result<void, Error>> {
         const paramsValid = delegation_offer_params_schema.isValidSync(promise.params);
         if (!paramsValid) {
             return Result.Err(new ValidationError('Invalid delegation offer promise parameters.', action, ErrorType.InvalidPromiseParams));
@@ -306,12 +310,31 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
             return Result.Err(new ValidationError(`Fill qty must be at least ${minQty}.`, action, ErrorType.InvalidPromiseParams));
         }
 
+        // Without this the lookup below would halt the node.
+        if (!fitsDatabaseString(metadata.rental_id)) {
+            return Result.Err(new ValidationError('rental_id must not contain NUL characters.', action, ErrorType.InvalidDatabaseString));
+        }
+
         // Check that the rental_id doesn't already exist
         const existingRental = await this.rentalDelegationRepository.getById(metadata.rental_id, trx);
         if (existingRental) {
             return Result.Err(new ValidationError(`Rental delegation with id ${metadata.rental_id} already exists.`, action, ErrorType.PromiseAlreadyExists));
         }
 
+        return Result.OkVoid();
+    }
+
+    override async validateFulfillPromise(request: HandlerFulfillPromiseRequest, promise: PromiseEntity, action: IAction, trx?: Trx): Promise<Result<void, Error>> {
+        const result = await this.validateFill(request, promise, action, trx);
+        return Result.isErr(result) ? result : this.validateRentalIdLength(request, action);
+    }
+
+    // Must run after every other check: legacy metadata let longer IDs through to the rental insert (varchar(100)), which halted the node.
+    private validateRentalIdLength(request: { metadata?: unknown }, action: IAction): Result<void, Error> {
+        const metadata = request.metadata as DelegationOfferFulfillMetadata;
+        if (!fitsDatabaseString(metadata.rental_id, 100)) {
+            return Result.Err(new ValidationError('rental_id must not exceed 100 characters.', action, ErrorType.InvalidDatabaseString));
+        }
         return Result.OkVoid();
     }
 
@@ -390,41 +413,26 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
     }
 
     // ─── FULFILL (batch) ───────────────────────────────────────────────────────
-    // For delegation offers, batch fulfills don't make sense since each fill has
-    // unique metadata. Delegate to single fulfill.
-
     override async validateFulfillPromises(request: HandlerFulfillPromisesRequest, promises: PromiseEntity[], action: IAction, trx?: Trx): Promise<Result<void, Error>> {
-        for (const promise of promises) {
-            const fulfillRequest: HandlerFulfillPromiseRequest = {
-                type: request.type,
-                id: promise.ext_id,
-                metadata: request.metadata,
-            };
-            const result = await this.validateFulfillPromise(fulfillRequest, promise, action, trx);
-            if (Result.isErr(result)) {
-                return result;
-            }
+        if (this.opts.disableBatchFills?.(action.op.block_num) ?? true) {
+            return Result.Err(new ValidationError('Delegation offers must be filled individually.', action, ErrorType.InvalidPromiseParams));
         }
-        return Result.OkVoid();
+        for (const promise of promises) {
+            const result = await this.validateFill({ ...request, id: promise.ext_id }, promise, action, trx);
+            if (Result.isErr(result)) return result;
+        }
+        // Both checks below replace inputs that previously passed validation and then halted the node in process():
+        // an over-long rental ID, or distinct offers inserting the same rental ID twice.
+        const lengthResult = this.validateRentalIdLength(request, action);
+        if (Result.isErr(lengthResult)) return lengthResult;
+        return promises.length === 1 ? Result.OkVoid() : Result.Err(new ValidationError('Delegation offers must be filled individually.', action, ErrorType.InvalidPromiseParams));
     }
 
     override async fulfillPromises(request: HandlerFulfillPromisesRequest, promises: PromiseEntity[], action: IAction, trx?: Trx): Promise<HandlerFulfillPromiseResult> {
-        const eventLogs: EventLog[] = [];
-        let lastResult: HandlerFulfillPromiseResult = { logs: [] };
-        for (const promise of promises) {
-            const fulfillRequest: HandlerFulfillPromiseRequest = {
-                type: request.type,
-                id: promise.ext_id,
-                metadata: request.metadata,
-            };
-            lastResult = await this.fulfillPromise(fulfillRequest, promise, action, trx);
-            eventLogs.push(...lastResult.logs);
+        if (promises.length !== 1) {
+            throw new Error('Expected one validated delegation offer for legacy batch fulfillment.');
         }
-        return {
-            logs: eventLogs,
-            status: lastResult.status,
-            updatedParams: lastResult.updatedParams,
-        };
+        return this.fulfillPromise({ ...request, id: promises[0].ext_id }, promises[0], action, trx);
     }
 
     override async validateReversePromise(_request: HandlerReversePromiseRequest, _promise: PromiseEntity, action: IAction, _trx?: Trx): Promise<Result<void, Error>> {

@@ -51,6 +51,10 @@ export class ValidatorRepository extends BaseRepository {
         return 'v1';
     }
 
+    protected useSelectionFallback(_blockNum: number): boolean {
+        return true;
+    }
+
     public async register(params: { account: string; is_active: boolean; post_url?: string; reward_account?: string; api_url?: string }, action: IAction, trx?: Trx) {
         const record = await this.query(Validator_, trx)
             .useKnexQueryBuilder((query) =>
@@ -201,14 +205,13 @@ export class ValidatorRepository extends BaseRepository {
             const total_votes = valid_validators.reduce((t, v) => t + v.total_votes, 0);
             const index = rng() * total_votes;
             let total = 0;
-            let i;
-            for (i = 0; i < valid_validators.length; i++) {
-                total += valid_validators[i].total_votes;
+            for (const validator of valid_validators) {
+                total += validator.total_votes;
                 if (index < total) {
-                    return valid_validators[i];
+                    return validator;
                 }
             }
-            return valid_validators[i];
+            return this.useSelectionFallback(block.block_num) ? valid_validators[valid_validators.length - 1] : null;
         }
     }
 

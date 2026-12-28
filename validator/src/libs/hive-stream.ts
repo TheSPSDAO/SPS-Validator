@@ -25,10 +25,9 @@ type NumberedSignedBlock = {
 async function fetchBlock(nodeUrl: string, blockNum: number): Promise<SignedBlock> {
     const raw = JSON.stringify({
         jsonrpc: '2.0',
-        method: 'block_api.get_block',
-        params: {
-            block_num: blockNum,
-        },
+        // condenser_api returns operations as [type, value] tuples, which is the format the processor expects
+        method: 'condenser_api.get_block',
+        params: [blockNum],
         id: 1,
     });
 
@@ -41,8 +40,15 @@ async function fetchBlock(nodeUrl: string, blockNum: number): Promise<SignedBloc
     };
 
     const response = await fetch(nodeUrl, requestOptions);
+    if (!response.ok) {
+        throw new Error(`Hive RPC returned HTTP ${response.status}`);
+    }
     const data = await response.json();
-    return data.result as SignedBlock;
+    const block: SignedBlock | null | undefined = data?.result;
+    if (!block || typeof block.block_id !== 'string' || !Array.isArray(block.transactions) || !Array.isArray(block.transaction_ids)) {
+        throw new Error(`Hive RPC did not return a signed block for ${blockNum}`);
+    }
+    return block;
 }
 
 async function streamBlocksIntoQueue(
@@ -63,16 +69,14 @@ async function streamBlocksIntoQueue(
     // we just need 2/3 of the nodes to agree for consensus, so we can calculate that here.
     // we could just hardcode it to 2, but this way it will work even if we have more nodes in the future.
     const nodesAgreeingForConsensus = Math.ceil((nodesRequiredForConsensus * 2) / 3);
-    let safeModeRpcNodes: string[] = [];
-    const clientNodes = client.fetch.hive.nodes;
-    if (Array.isArray(clientNodes) && clientNodes.length >= nodesRequiredForConsensus && options.stream_safe_mode) {
-        utils.log(`Safe mode enabled, using multiple nodes for streaming: ${clientNodes.join(', ')}`, LogLevel.Info);
-        safeModeRpcNodes = clientNodes.map((node) => node.endpoint);
-    } else if (options.stream_safe_mode) {
-        utils.log(`Safe mode enabled, but not enough nodes provided for streaming. Safe mode requires at least 3 nodes to be effective.`, LogLevel.Warning);
+    const safeModeRpcNodes = options.stream_safe_mode ? client.fetch.hive.nodes.map((node) => node.endpoint) : [];
+    if (options.stream_safe_mode) {
+        if (safeModeRpcNodes.length < nodesRequiredForConsensus) {
+            throw new Error(`Safe mode requires at least ${nodesRequiredForConsensus} Hive RPC nodes.`);
+        }
+        utils.log(`Safe mode enabled, using multiple nodes for streaming: ${safeModeRpcNodes.join(', ')}`, LogLevel.Info);
     }
 
-    // TODO: Figure out clean error/shutdown method.
     while (true) {
         let headBlockNum = observer.headBlockNum;
         if (client.options.stream?.blocksBehindHead) {
@@ -87,7 +91,7 @@ async function streamBlocksIntoQueue(
         const elementsToStream = Math.min(queue.free, headBlockNum - lastSuccessfullyFetchedBlockNum);
         utils.log(`Streaming ${elementsToStream} blocks into queue`, LogLevel.Debug);
 
-        const promises: Promise<NumberedSignedBlock>[] = new Array<number>(elementsToStream)
+        const promises = new Array<number>(elementsToStream)
             .fill(lastSuccessfullyFetchedBlockNum + 1)
             // Effectively lastSuccessfullyFetchedBlockNum++, but then without modifying the original value.
             .map((x, i) => x + i)
@@ -99,11 +103,6 @@ async function streamBlocksIntoQueue(
                 // we only fetch from a random subset of nodes to prevent overloading any single node, because we also need to send transactions to the nodes for validation.
                 // todo: should we filter these clients to only those that are healthy?
                 const randomThreeNodes = safeModeRpcNodes.sort(() => 0.5 - Math.random()).slice(0, nodesRequiredForConsensus);
-                if (randomThreeNodes.length < nodesRequiredForConsensus) {
-                    throw new Error(
-                        `Safe mode enabled, but not enough nodes provided for streaming. Safe mode requires at least ${nodesRequiredForConsensus} nodes to be effective.`,
-                    );
-                }
                 const blockResults = await Promise.all(
                     randomThreeNodes.map(async (nodeUrl) => {
                         for (let attempt = 0; attempt < options.stream_safe_mode_retry_attempts; attempt++) {
@@ -146,21 +145,28 @@ async function streamBlocksIntoQueue(
                 }
                 const consensusBlock = validBlocks.find((b) => b.block_id === consensusBlockId)!;
                 return { num: x, block: consensusBlock };
-            });
+            })
+            .map((promise) =>
+                promise.then(
+                    (result) => ({ result } as const),
+                    (error: unknown) => ({ error } as const),
+                ),
+            );
 
-        try {
-            for await (const result of promises) {
-                if (result.block === null) {
-                    // Possible if we fetched a block from a node that has not caught up yet?
-                    utils.log(`Contents of block ${result.num} is null`, LogLevel.Warning);
-                    break;
-                }
-
-                lastSuccessfullyFetchedBlockNum = result.num;
-                await queue.enqueue(result);
+        for await (const fetched of promises) {
+            if ('error' in fetched) {
+                utils.log(`Failed to fetch block ${lastSuccessfullyFetchedBlockNum + 1}: ${fetched.error}`, LogLevel.Warning);
+                break;
             }
-        } catch (e) {
-            continue;
+            const { block, num } = fetched.result;
+            if (block == null) {
+                // The node may not have caught up yet.
+                utils.log(`Contents of block ${num} are missing`, LogLevel.Warning);
+                break;
+            }
+
+            lastSuccessfullyFetchedBlockNum = num;
+            await queue.enqueue({ block, num });
         }
 
         if (queue.free === 0) {
@@ -173,7 +179,6 @@ async function streamBlocksIntoQueue(
     }
 }
 
-// TODO: Rethink this in the future, doesn't work great when we stop producing blocks due to an error somewhere.
 async function* dequeueGenerator<T>(queue: AsyncQueue<T>): AsyncGenerator<T, void, undefined> {
     while (true) {
         yield await queue.dequeue();
@@ -193,7 +198,7 @@ export class HiveStream {
     public stream(from: number, observer: HeadBlockObserver): AsyncGenerator<NumberedSignedBlock, void, undefined> {
         const queue = new AsyncQueue<NumberedSignedBlock>(this.options.replay_batch_size);
 
-        streamBlocksIntoQueue(this.options, this.client, queue, from, observer).catch((e) => utils.log(`Block streaming crashed`, e));
+        streamBlocksIntoQueue(this.options, this.client, queue, from, observer).catch((e: unknown) => queue.fail(e));
 
         return dequeueGenerator(queue);
     }

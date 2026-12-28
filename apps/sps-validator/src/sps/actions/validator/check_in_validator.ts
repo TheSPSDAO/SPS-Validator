@@ -1,4 +1,4 @@
-import { OperationData, Action, EventLog, Trx, ValidationError, ErrorType, ValidatorRepository } from '@steem-monsters/splinterlands-validator';
+import { OperationData, Action, EventLog, Trx, ValidationError, ErrorType, ValidatorRepository, Schema } from '@steem-monsters/splinterlands-validator';
 import { check_in_validator } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
 import { SpsValidatorLicenseManager } from '../../features/validator';
@@ -45,6 +45,10 @@ export class CheckInValidatorAction extends Action<typeof check_in_validator.act
     async process(trx?: Trx): Promise<EventLog[]> {
         const results: EventLog[] = [];
         const validator = await this.validatorRepository.lookup(this.op.account, this.op.block_num, trx);
+        // Checked before any write; storing this version would otherwise fail inside PostgreSQL and halt the node.
+        if (!Schema.fitsDatabaseString(this.params.version)) {
+            throw new ValidationError('Version must not contain NUL characters.', this, ErrorType.InvalidDatabaseString);
+        }
         const rewardAccount = validator!.reward_account ?? this.op.account;
         results.push(...(await this.licenseManager.checkIn(this, rewardAccount, trx)));
         // update the validators version if needed

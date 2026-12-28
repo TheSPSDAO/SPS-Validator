@@ -1,3 +1,9 @@
+## v1.7.0: validator input safety fork
+
+This is a [block-hash-breaking update](./README.md#block-hash-breaking). Upgrade and restart all validators to v1.7.0 **before Hive block 113,328,132** (estimated January 11, 2027). Activation is by block height, not clock time. Leave `VALIDATOR_INPUT_SAFETY_TRANSITION_POINT` unset or set it to `113328132` on every mainnet node.
+
+Starting at that block, validator URLs must start with `http://` or `https://`, API URLs are limited to 1,024 characters, and `token_transfer_multi` memos cannot contain NUL. Fill delegation offers with `fulfill_promise` instead of `fulfill_promise_multi`. The validator selection fallback also activates at this height.
+
 ## Creating Releases
 
 When master branch is ready to be released:

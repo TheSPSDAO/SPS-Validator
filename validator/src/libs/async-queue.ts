@@ -30,6 +30,7 @@ interface Events {
 
 export class AsyncQueue<T> extends EventEmitter implements TypedEventEmitter<Events> {
     private readonly elements: T[];
+    private failure?: { reason: unknown };
 
     public constructor(private readonly size = 32) {
         super();
@@ -56,14 +57,21 @@ export class AsyncQueue<T> extends EventEmitter implements TypedEventEmitter<Eve
      * Function is not safe to be used in more than 1 coroutine.
      */
     public async dequeue(): Promise<T> {
-        if (this.isEmpty) {
+        if (this.isEmpty && !this.failure) {
             await waitForEvent(this, 'enqueued');
-            console.assert(this.elements.length > 0, 'Attempting to dequeue AsyncQueue with a list length of 0 or less');
+        }
+        if (this.failure) {
+            throw this.failure.reason;
         }
 
         const element = this.elements.shift()!;
         this.emit('dequeued');
         return element;
+    }
+
+    public fail(reason: unknown): void {
+        this.failure = { reason };
+        this.emit('enqueued');
     }
 
     public get length() {

@@ -9,7 +9,7 @@ replace_env() {
     sed -i "s/^$key=.*/$key=$value/g" "$file"
 }
 
-VERSION=v1.6.1
+VERSION=v1.7.0
 TARGET_DIR="SPS-Validator"
 
 set -e  # Exit on any error

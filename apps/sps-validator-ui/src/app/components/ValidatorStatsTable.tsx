@@ -3,6 +3,7 @@ import { usePromise } from '../hooks/Promise';
 import { DefaultService, Validator } from '../services/openapi';
 import { localeNumber } from './LocaleNumber';
 import { Table, TableBody, TableCell, TableHeader, TableRow, GradientOverflow } from './Table';
+import { isValidatorWebUrl } from './isValidatorWebUrl';
 
 export function ValidatorStatsTable({ validator, className }: { validator: Validator | string; className?: string }) {
     const [actualValidator, loading] = usePromise(() => (typeof validator === 'string' ? DefaultService.getValidator(validator) : Promise.resolve(validator)), [validator]);
@@ -35,24 +36,24 @@ export function ValidatorStatsTable({ validator, className }: { validator: Valid
                         <TableRow className="dark:border-gray-300">
                             <TableCell>Post URL</TableCell>
                             <TableCell>
-                                {actualValidator.post_url ? (
+                                {isValidatorWebUrl(actualValidator.post_url) ? (
                                     <a href={actualValidator.post_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">
                                         {actualValidator.post_url}
                                     </a>
                                 ) : (
-                                    'Not Set'
+                                    actualValidator.post_url || 'Not Set'
                                 )}
                             </TableCell>
                         </TableRow>
                         <TableRow>
                             <TableCell>API URL</TableCell>
                             <TableCell>
-                                {actualValidator.api_url ? (
+                                {isValidatorWebUrl(actualValidator.api_url) ? (
                                     <a href={actualValidator.api_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">
                                         {actualValidator.api_url}
                                     </a>
                                 ) : (
-                                    'Not Set'
+                                    actualValidator.api_url || 'Not Set'
                                 )}
                             </TableCell>
                         </TableRow>

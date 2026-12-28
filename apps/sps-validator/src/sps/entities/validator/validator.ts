@@ -19,4 +19,8 @@ export class SpsValidatorRepository extends ValidatorRepository {
     protected override useCanonicalRanking(blockNum: number) {
         return this.transitionManager.isTransitioned('validator_security_fixes', blockNum);
     }
+
+    protected override useSelectionFallback(blockNum: number) {
+        return this.transitionManager.isTransitioned('validator_input_safety', blockNum);
+    }
 }

@@ -15,8 +15,10 @@ import {
     registerApiRoutes,
     StakingPoolRewardDebtEntity,
     TransactionEntity,
+    ValidatorEntity,
 } from '@steem-monsters/splinterlands-validator';
 import { registerSpsRoutes } from './sps';
+import { SpsBalanceRepository } from '../entities/tokens/balance';
 
 @injectable()
 class Fixture extends BaseFixture {
@@ -460,6 +462,8 @@ describe('Token API endpoints', () => {
             fixture.request.get('/tokens').query({ token: 'SPS' }),
             fixture.request.get('/tokens/SPS').query({ limit: 10000 }),
             fixture.request.get('/tokens').query({ token: 'SPS', limit: 10000 }),
+            fixture.request.get('/extensions/tokens/SPS'),
+            fixture.request.get('/extensions/tokens/SPS').query({ limit: 10000 }),
         ]);
 
         for (const response of responses) {
@@ -469,11 +473,51 @@ describe('Token API endpoints', () => {
     });
 
     test.dbOnly('Token balance list routes reject invalid pagination', async () => {
-        for (const path of ['/tokens/SPS', '/tokens?token=SPS']) {
+        for (const path of ['/tokens/SPS', '/tokens?token=SPS', '/extensions/tokens/SPS', '/validators']) {
             for (const query of [{ limit: '-1' }, { limit: '1.5' }, { skip: 'invalid' }, { skip: '9007199254740992' }]) {
                 const response = await fixture.request.get(path).query(query);
                 expect(response.status).toBe(400);
             }
+        }
+    });
+
+    test.dbOnly('Validator lists cap the page size and keep the total count', async () => {
+        await fixture.handle.query(ValidatorEntity).insertItems(
+            Array.from({ length: 105 }, (_, index) => ({
+                account_name: `validator-${index}`,
+                is_active: true,
+                total_votes: String(index),
+                missed_blocks: 0,
+            })),
+        );
+        const response = await fixture.request.get('/validators').query({ limit: 105, skip: 1 });
+        expect(response.status).toBe(200);
+        expect(response.body.validators).toHaveLength(100);
+        expect(Number(response.body.count)).toBe(105);
+        expect(response.body.validators[0].account_name).toBe('validator-103');
+    });
+
+    test.dbOnly('Supply cache reuses fresh results and evicts old tokens', async () => {
+        const getSupply = jest.spyOn(SpsBalanceRepository.prototype, 'getSupply');
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+        const supply = (token: string) => fixture.request.get(`/extensions/tokens/${token}/supply`).expect(200);
+        try {
+            await supply('CACHE-0');
+            await supply('CACHE-0');
+            expect(getSupply).toHaveBeenCalledTimes(1);
+
+            for (let index = 1; index <= 100; index++) {
+                await supply(`CACHE-${index}`);
+            }
+            await supply('CACHE-0');
+            expect(getSupply).toHaveBeenCalledTimes(102);
+
+            clock.mockReturnValue(Date.now() + 5 * 60 * 1000);
+            await supply('CACHE-0');
+            expect(getSupply).toHaveBeenCalledTimes(103);
+        } finally {
+            clock.mockRestore();
+            getSupply.mockRestore();
         }
     });
 

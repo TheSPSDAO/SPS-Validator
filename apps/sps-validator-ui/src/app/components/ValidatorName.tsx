@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Validator } from '../services/openapi';
+import { isValidatorWebUrl } from './isValidatorWebUrl';
 
 export type ValidatorNameProps = Pick<Validator, 'account_name' | 'api_url' | 'post_url'> & {
     link_to_validator?: boolean;
@@ -14,19 +15,19 @@ export function ValidatorName({ account_name, api_url, post_url, link_to_validat
                 </Link>
             )}
             {!link_to_validator && <span>{account_name}</span>} (
-            {api_url && (
+            {isValidatorWebUrl(api_url) ? (
                 <a href={api_url.replace(/\/$/, '') + '/status'} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline dark:text-blue-500">
                     api
                 </a>
+            ) : (
+                <span className="text-red-500">no api</span>
             )}
-            {!api_url && <span className="text-red-500">no api</span>}
             {' | '}
-            {post_url && (
+            {isValidatorWebUrl(post_url) ? (
                 <a href={post_url} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline dark:text-blue-500">
                     peakd post
                 </a>
-            )}
-            {!post_url && (
+            ) : (
                 <span color="red" className="text-red-500">
                     no peakd post
                 </span>

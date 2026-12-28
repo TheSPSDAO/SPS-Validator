@@ -10,6 +10,12 @@ import { AdminMembership } from '../../libs/acl/admin';
 import { ProcessResult, VirtualPayloadSource } from '../../actions/virtual';
 import { BlockRef } from '../../entities/block';
 import { PrefixOpts } from '../../entities/operation';
+import { fitsDatabaseJson, fitsDatabaseString } from '../../actions/schema';
+
+// Only used where the following database statement would otherwise fail and halt the node.
+function invalidDatabaseString(action: IAction) {
+    return Result.Err(new ValidationError('Promise values must not contain NUL characters or invalid Unicode.', action, ErrorType.InvalidDatabaseString));
+}
 
 export type CreatePromiseRequest = {
     type: string;
@@ -124,9 +130,17 @@ export class PromiseManager implements VirtualPayloadSource {
             return Result.Err(new ValidationError('Only admins can create promises', action, ErrorType.AdminOnly));
         }
 
+        if (!fitsDatabaseString(promiseId)) {
+            return invalidDatabaseString(action);
+        }
         const existingPromise = await this.promiseRepository.getPromiseByTypeAndId(request.type, promiseId, trx);
         if (existingPromise) {
             return Result.Err(new ValidationError('Promise already exists', action, ErrorType.PromiseAlreadyExists));
+        }
+
+        // Last check: createPromise would otherwise halt the node inserting these into promise.controllers / promise.params (JSONB).
+        if (!request.controllers.every((controller) => fitsDatabaseString(controller)) || !fitsDatabaseJson(request.params)) {
+            return invalidDatabaseString(action);
         }
 
         return Result.OkVoid();
@@ -163,6 +177,9 @@ export class PromiseManager implements VirtualPayloadSource {
         const handler = this.router.route(action.op.block_num, request.type);
         if (!handler) {
             return Result.Err(new ValidationError('Invalid promise type', action, ErrorType.InvalidPromiseType));
+        }
+        if (!fitsDatabaseString(request.id)) {
+            return invalidDatabaseString(action);
         }
         const promise = await this.promiseRepository.getPromiseByTypeAndId(request.type, request.id, trx);
         if (!promise) {
@@ -248,6 +265,9 @@ export class PromiseManager implements VirtualPayloadSource {
             return Result.Err(new ValidationError('Invalid promise type', action, ErrorType.InvalidPromiseType));
         }
         const ids = [...new Set(request.ids)];
+        if (!ids.every((id) => fitsDatabaseString(id))) {
+            return invalidDatabaseString(action);
+        }
         const promises = await this.promiseRepository.getPromisesByTypeAndIds(request.type, ids, trx);
 
         const notFound = ids.filter((id) => !promises.some((p) => p.ext_id === id));
@@ -351,6 +371,9 @@ export class PromiseManager implements VirtualPayloadSource {
         if (!handler) {
             return Result.Err(new ValidationError('Invalid promise type', action, ErrorType.InvalidPromiseType));
         }
+        if (!fitsDatabaseString(request.id)) {
+            return invalidDatabaseString(action);
+        }
         const promise = await this.promiseRepository.getPromiseByTypeAndId(request.type, request.id, trx);
         if (!promise) {
             return Result.Err(new ValidationError('Promise not found', action, ErrorType.InvalidPromise));
@@ -400,6 +423,9 @@ export class PromiseManager implements VirtualPayloadSource {
         if (!handler) {
             return Result.Err(new ValidationError('Invalid promise type', action, ErrorType.InvalidPromiseType));
         }
+        if (!fitsDatabaseString(request.id)) {
+            return invalidDatabaseString(action);
+        }
         const promise = await this.promiseRepository.getPromiseByTypeAndId(request.type, request.id, trx);
         if (!promise) {
             return Result.Err(new ValidationError('Promise not found', action, ErrorType.InvalidPromise));
@@ -431,6 +457,9 @@ export class PromiseManager implements VirtualPayloadSource {
             return Result.Err(new ValidationError('Invalid promise type', action, ErrorType.InvalidPromiseType));
         }
         const ids = [...new Set(request.ids)];
+        if (!ids.every((id) => fitsDatabaseString(id))) {
+            return invalidDatabaseString(action);
+        }
         const promises = await this.promiseRepository.getPromisesByTypeAndIds(request.type, ids, trx);
 
         const notFound = ids.filter((id) => !promises.some((p) => p.ext_id === id));
@@ -503,6 +532,9 @@ export class PromiseManager implements VirtualPayloadSource {
         const handler = this.router.route(action.op.block_num, request.type);
         if (!handler) {
             return Result.Err(new ValidationError('Invalid promise type', action, ErrorType.InvalidPromiseType));
+        }
+        if (!fitsDatabaseString(request.id)) {
+            return invalidDatabaseString(action);
         }
         const promise = await this.promiseRepository.getPromiseByTypeAndId(request.type, request.id, trx);
         if (!promise) {

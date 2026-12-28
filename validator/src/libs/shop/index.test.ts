@@ -2,7 +2,7 @@ import seedrandom from 'seedrandom';
 import { ErrorType } from '../../entities/errors';
 import { PriceFeedError } from '../../utilities/price_feed';
 import { Shop } from './index';
-import { PriceConsumer, PriceEntry, ShopError } from './types';
+import { PriceConsumer, PriceEntry, SaleError } from './types';
 
 const activation = 112700000;
 const discount = { token: 'VOUCHER', qty: 1 };
@@ -90,12 +90,12 @@ test('price lookup switches from the cached time to the action time and height a
     ]);
 });
 
-test.each([undefined, 0, -1, Infinity, new PriceFeedError('Insufficient fresh quotes')])('invalid quote %p is rejected as a sale only after activation', async (price) => {
+test.each([undefined, 0, -1, Infinity, new PriceFeedError('Insufficient fresh quotes')])('missing quote %p rejects the sale without halting legacy replay', async (price) => {
     const purchase = offer([{ currency: 'USD', accepted_currency: 'SPS', amount: 1 }], 3, 4, async () => {
         if (price instanceof Error) throw price;
         return price;
     });
-    if (price !== Infinity) await expect(purchase(activation - 1)).rejects.toBeInstanceOf(ShopError);
+    if (price !== Infinity) await expect(purchase(activation - 1)).rejects.toBeInstanceOf(SaleError);
     await expect(purchase(activation)).rejects.toMatchObject({ log_obj: { code: ErrorType.SaleOfferMismatch } });
 });
 

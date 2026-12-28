@@ -1,19 +1,28 @@
-import { TransactionMode, TransactionStarter, Trx } from '@steem-monsters/splinterlands-validator';
+import { parsePagination, TransactionMode, TransactionStarter, Trx } from '@steem-monsters/splinterlands-validator';
 import { Router } from 'express';
 import { SpsBalanceRepository, SupplyEntry } from '../entities/tokens/balance';
 
 const SUPPLY_CACHE_TIME_MS = 1000 * 60 * 5;
+const MAX_SUPPLY_CACHE_ENTRIES = 100;
 
 export function registerSpsRoutes(app: Router) {
-    const supplyCache = new Map<string, { result: unknown; expires: Date }>();
+    const supplyCache = new Map<string, { result: SupplyEntry; expires: number }>();
 
     async function getSupply(repository: SpsBalanceRepository, token: string, trx?: Trx) {
         const cached = supplyCache.get(token);
-        if (cached && cached.expires > new Date()) {
-            return cached.result as SupplyEntry;
+        if (cached && cached.expires > Date.now()) {
+            return cached.result;
         }
         const result = await repository.getSupply(token, trx);
-        supplyCache.set(token, { result, expires: new Date(Date.now() + SUPPLY_CACHE_TIME_MS) });
+        const now = Date.now();
+        for (const [key, entry] of supplyCache) {
+            if (entry.expires <= now) supplyCache.delete(key);
+        }
+        if (!supplyCache.has(token) && supplyCache.size >= MAX_SUPPLY_CACHE_ENTRIES) {
+            const oldest = supplyCache.keys().next();
+            if (!oldest.done) supplyCache.delete(oldest.value);
+        }
+        supplyCache.set(token, { result, expires: now + SUPPLY_CACHE_TIME_MS });
         return result;
     }
 
@@ -102,16 +111,18 @@ export function registerSpsRoutes(app: Router) {
             const token = req.params.token;
             const trxStarter = req.resolver.resolve(TransactionStarter);
             const Balance = req.resolver.resolve(SpsBalanceRepository);
-            const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : undefined;
-            const skip = typeof req.query.skip === 'string' ? parseInt(req.query.skip, 10) : undefined;
+            const page = parsePagination(req.query);
+            if (!page) {
+                res.status(400).json({ error: 'limit and skip must be non-negative integers' });
+                return;
+            }
             const systemAccounts = typeof req.query.systemAccounts === 'string' ? req.query.systemAccounts.toLowerCase() === 'true' : false;
             await trxStarter.withTransaction(TransactionMode.Reporting, async (trx?: Trx) => {
                 res.json(
                     await Balance.getTokenExtendedBalances(
                         {
                             token,
-                            limit,
-                            skip,
+                            ...page,
                             systemAccounts,
                             count: true,
                         },

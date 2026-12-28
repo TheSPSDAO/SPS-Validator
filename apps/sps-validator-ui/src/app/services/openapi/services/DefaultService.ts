@@ -165,7 +165,7 @@ export class DefaultService {
     }
     /**
      * Gets the list of validators
-     * @param limit
+     * @param limit Page size. Values above 100 are capped at 100.
      * @param skip
      * @param search
      * @param active
@@ -173,7 +173,7 @@ export class DefaultService {
      * @throws ApiError
      */
     public static getValidators(
-        limit?: number,
+        limit: number = 100,
         skip?: number,
         search?: string,
         active?: boolean,
@@ -186,6 +186,9 @@ export class DefaultService {
                 'skip': skip,
                 'search': search,
                 'active': active,
+            },
+            errors: {
+                400: `Invalid pagination`,
             },
         });
     }
@@ -461,7 +464,7 @@ export class DefaultService {
      * Gets balances of the token
      * Returns the list of accounts with a balance of the specified token.
      * @param token Name of the token
-     * @param limit The number of results to return
+     * @param limit Page size. Values above 100 are capped at 100.
      * @param skip The number of results to skip
      * @param systemAccounts Include system accounts?
      * @returns BalancesCount Successful operation
@@ -469,7 +472,7 @@ export class DefaultService {
      */
     public static getExtendedBalancesByToken(
         token: string,
-        limit?: number,
+        limit: number = 100,
         skip?: number,
         systemAccounts?: boolean,
     ): CancelablePromise<BalancesCount> {
@@ -483,6 +486,9 @@ export class DefaultService {
                 'limit': limit,
                 'skip': skip,
                 'systemAccounts': systemAccounts,
+            },
+            errors: {
+                400: `Invalid pagination`,
             },
         });
     }

@@ -24,7 +24,7 @@ type ApiOptions = {
     version: string;
 };
 
-const MAX_TOKEN_BALANCE_LIMIT = 100;
+const MAX_PAGE_SIZE = 100;
 
 function parseNonNegativeIntegerQuery(value: unknown, fallback: number, maximum?: number): number | null {
     if (value === undefined) {
@@ -35,6 +35,12 @@ function parseNonNegativeIntegerQuery(value: unknown, fallback: number, maximum?
     const parsed = Number(value);
     if (maximum !== undefined) return Math.min(parsed, maximum);
     return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function parsePagination(query: { limit?: unknown; skip?: unknown }): { limit: number; skip: number } | null {
+    const limit = parseNonNegativeIntegerQuery(query.limit, MAX_PAGE_SIZE, MAX_PAGE_SIZE);
+    const skip = parseNonNegativeIntegerQuery(query.skip, 0);
+    return limit === null || skip === null ? null : { limit, skip };
 }
 
 // @ts-expect-error
@@ -133,12 +139,15 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
         try {
             const trxStarter = req.resolver.resolve(TransactionStarter);
             const Validator = req.resolver.resolve(ValidatorRepository);
-            const skip = typeof req.query.skip === 'string' ? parseInt(req.query.skip, 10) : 0;
-            const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : 100;
+            const page = parsePagination(req.query);
+            if (!page) {
+                res.status(400).json({ error: 'limit and skip must be non-negative integers' });
+                return;
+            }
             const active = typeof req.query.active === 'string' ? req.query.active.toLowerCase() === 'true' : undefined;
             const search = typeof req.query.search === 'string' ? req.query.search : undefined;
             await trxStarter.withTransaction(TransactionMode.Reporting, async (trx?: Trx) => {
-                res.json(await Validator.getValidators({ count: true, skip, limit, is_active: active, search }, trx));
+                res.json(await Validator.getValidators({ ...page, count: true, is_active: active, search }, trx));
             });
         } catch (err) {
             next(err);
@@ -492,9 +501,8 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
             const token = req.params.token;
             const trxStarter = req.resolver.resolve(TransactionStarter);
             const Balance = req.resolver.resolve(BalanceRepository);
-            const limit = parseNonNegativeIntegerQuery(req.query.limit, MAX_TOKEN_BALANCE_LIMIT, MAX_TOKEN_BALANCE_LIMIT);
-            const skip = parseNonNegativeIntegerQuery(req.query.skip, 0);
-            if (limit === null || skip === null) {
+            const page = parsePagination(req.query);
+            if (!page) {
                 res.status(400).json({ error: 'limit and skip must be non-negative integers' });
                 return;
             }
@@ -504,8 +512,7 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
                     await Balance.getTokenBalances(
                         {
                             tokens: [token],
-                            limit,
-                            skip,
+                            ...page,
                             systemAccounts,
                             count: true,
                         },
@@ -526,9 +533,8 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
                 return;
             }
 
-            const limit = parseNonNegativeIntegerQuery(req.query.limit, MAX_TOKEN_BALANCE_LIMIT, MAX_TOKEN_BALANCE_LIMIT);
-            const skip = parseNonNegativeIntegerQuery(req.query.skip, 0);
-            if (limit === null || skip === null) {
+            const page = parsePagination(req.query);
+            if (!page) {
                 res.status(400).json({ error: 'limit and skip must be non-negative integers' });
                 return;
             }
@@ -540,8 +546,7 @@ export function registerApiRoutes(app: Router, opts: ApiOptions): void {
                     await Balance.getTokenBalances(
                         {
                             tokens,
-                            limit,
-                            skip,
+                            ...page,
                             systemAccounts,
                             count: true,
                         },

@@ -1,4 +1,15 @@
-import { Action, BalanceRepository, ErrorType, EventLog, HiveAccountRepository, OperationData, TokenSupport, Trx, ValidationError } from '@steem-monsters/splinterlands-validator';
+import {
+    Action,
+    BalanceRepository,
+    ErrorType,
+    EventLog,
+    HiveAccountRepository,
+    OperationData,
+    Schema,
+    TokenSupport,
+    Trx,
+    ValidationError,
+} from '@steem-monsters/splinterlands-validator';
 import { SUPPORTED_TOKENS } from '../../features/tokens';
 import { token_transfer_multi } from '../schema';
 import { MakeActionFactory, MakeRouter } from '../utils';
@@ -32,6 +43,11 @@ export class TokenTransferMultiAction extends Action<typeof token_transfer_multi
     }
 
     async validate(trx?: Trx) {
+        // Memos are persisted inside validator_transactions.data (unbounded text); reject NUL like every other stored string.
+        if (this.transitionManager.isTransitioned('validator_input_safety', this.op.block_num) && this.params.multi.some((x) => x.to.some((y) => y.memo?.includes('\0')))) {
+            throw new ValidationError('Transfer memos must not contain NUL characters.', this, ErrorType.InvalidTransferMemo);
+        }
+
         if (this.params.multi.some((x) => x.to.some((y) => y.name === this.op.account))) {
             throw new ValidationError('You cannot transfer tokens to yourself', this, ErrorType.SelfTransfer);
         }
@@ -86,6 +102,11 @@ export class TokenTransferMultiAction extends Action<typeof token_transfer_multi
             if (transferKeysExist) {
                 throw new ValidationError('A transfer for one of these keys has already been processed for this account.', this, ErrorType.DuplicateTransferKey);
             }
+        }
+
+        // Last check: process() would otherwise halt the node writing this into balance_history.type varchar(50).
+        if (this.params.multi.some((x) => x.to.some((t) => !Schema.fitsDatabaseString(t.type || this.params.type || this.action_name, 50)))) {
+            throw new ValidationError('Transfer type must not contain NUL characters or exceed 50 characters.', this, ErrorType.InvalidDatabaseString);
         }
 
         return true;
