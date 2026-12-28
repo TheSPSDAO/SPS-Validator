@@ -46,6 +46,7 @@ import { Router as CleanupLiteAccountsRouter } from './transitions/cleanup_lite_
 import { Router as BalanceTokenStakingAccountRouter } from './transitions/balance_token_staking_account';
 import { Router as AdjustTokenDistributionStrategyRouter } from './transitions/adjust_token_distribution_strategy';
 import { Router as CancelDelegationPromisesRouter } from './transitions/cancel_delegation_promises';
+import { Router as RecalculateValidatorVotesRouter } from './transitions/recalculate_validator_votes';
 import { MakeMultiRouter, MakeVirtualPayloadSource } from './utils';
 import { SpsValidatorLicenseManager } from '../features/validator';
 import { SpsClearBurnedTokensSource } from './burn';
@@ -104,6 +105,7 @@ export const VirtualRouterImpl = MakeMultiRouter(
     BalanceTokenStakingAccountRouter,
     AdjustTokenDistributionStrategyRouter,
     CancelDelegationPromisesRouter,
+    RecalculateValidatorVotesRouter,
 );
 export type VirtualRouterImpl = InstanceType<typeof VirtualRouterImpl>;
 

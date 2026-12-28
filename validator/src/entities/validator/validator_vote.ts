@@ -18,6 +18,10 @@ export class ValidatorVoteRepository extends BaseRepository {
         return 'v1';
     }
 
+    protected resetZeroVoteTotals(_block_num: number): boolean {
+        return false;
+    }
+
     lookupByVoter(voter: string, trx?: Trx) {
         return this.query(ValidatorVoteEntity, trx).where('voter', voter).getMany();
     }
@@ -108,8 +112,27 @@ export class ValidatorVoteRepository extends BaseRepository {
     private async syncValidatorVotes(validators: string[], block_num: number, trx?: Trx) {
         // Update the total_votes for all of the affected validators
         // note: this requires the search path to be set to include the schema the validator is using, which it should be
-        const updatedValidators = await this.queryRaw(trx).raw<RawResult<ValidatorEntity>>(
-            `
+        const resetZeroVoteTotals = this.resetZeroVoteTotals(block_num);
+        const updatedValidators = resetZeroVoteTotals
+            ? await this.queryRaw(trx).raw<RawResult<ValidatorEntity>>(
+                  `
+            UPDATE validators v
+            SET total_votes = COALESCE((
+                SELECT SUM(vote_weight)
+                FROM validator_votes vote
+                WHERE vote.validator = v.account_name
+            ), 0)
+            WHERE v.account_name = ANY(:validators)
+                AND (
+                    EXISTS (SELECT 1 FROM validator_votes vote WHERE vote.validator = v.account_name)
+                    OR v.total_votes IS DISTINCT FROM 0
+                )
+            RETURNING v.*;
+            `,
+                  { validators },
+              )
+            : await this.queryRaw(trx).raw<RawResult<ValidatorEntity>>(
+                  `
             UPDATE validators v
             SET total_votes = summed.total_votes
             FROM (
@@ -127,9 +150,34 @@ export class ValidatorVoteRepository extends BaseRepository {
             WHERE v.account_name = summed.validator
             RETURNING v.*;
             `,
-            { validators },
+                  { validators },
+              );
+        return this.toValidatorUpdateEvents(updatedValidators.rows, block_num);
+    }
+
+    async recalculateAllValidatorVotes(block_num: number, trx?: Trx): Promise<EventLog[]> {
+        const updatedValidators = await this.queryRaw(trx).raw<RawResult<ValidatorEntity>>(
+            `
+            UPDATE validators v
+            SET total_votes = COALESCE(summed.total_votes, 0)
+            FROM (
+                SELECT
+                    validator.account_name,
+                    SUM(vote.vote_weight) AS total_votes
+                FROM validators validator
+                LEFT JOIN validator_votes vote ON vote.validator = validator.account_name
+                GROUP BY validator.account_name
+            ) summed
+            WHERE v.account_name = summed.account_name
+                AND v.total_votes IS DISTINCT FROM COALESCE(summed.total_votes, 0)
+            RETURNING v.*;
+            `,
         );
-        const sortedUpdatedValidators = updatedValidators.rows.sort((a, b) => a.account_name.localeCompare(b.account_name));
+        return this.toValidatorUpdateEvents(updatedValidators.rows, block_num);
+    }
+
+    private toValidatorUpdateEvents(validators: ValidatorEntity[], block_num: number): EventLog[] {
+        const sortedUpdatedValidators = validators.sort((a, b) => a.account_name.localeCompare(b.account_name));
         return sortedUpdatedValidators.map((v) => {
             // this is a big hack.
             const version = this.validatorEntryVersion(block_num);

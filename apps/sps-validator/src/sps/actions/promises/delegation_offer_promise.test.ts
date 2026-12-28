@@ -37,6 +37,129 @@ afterAll(async () => {
     await fixture.dispose();
 });
 
+describe('validator_input_safety rental safeguards', () => {
+    const activation = () => transitionPoints.transition_points.validator_input_safety;
+
+    const insertSourcePromise = async (status: 'open' | 'cancelled' = 'open') => {
+        await fixture.testHelper.insertPromise({
+            type: 'delegation_offer',
+            ext_id: source_promise_id,
+            controllers: [controller],
+            status,
+            params: { token: TOKENS.SPSP, qty: 500, lender, price: 1, qty_remaining: 500 },
+            fulfill_timeout_seconds: null,
+            fulfilled_at: null,
+            fulfilled_by: null,
+            fulfilled_expiration: null,
+            created_date: new Date(),
+            updated_date: new Date(),
+        });
+    };
+
+    test.dbOnly('rejects controller reuse of a cancelled source promise after the transition', async () => {
+        await fixture.testHelper.setStaked(lender, 1000);
+        await insertSourcePromise('cancelled');
+
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            controller,
+            {
+                type: 'delegation_offer',
+                controllers: [controller],
+                params: { token: TOKENS.SPSP, qty: 100, lender, price: 1, source_promise_id },
+            },
+            { block_num: activation(), transaction: 'cancelled-source-child' },
+        );
+
+        expect(await fixture.testHelper.getPromise('delegation_offer', 'cancelled-source-child')).toBeNull();
+    });
+
+    test.dbOnly('limits controller-created offers to the open source offer', async () => {
+        await fixture.testHelper.setStaked(lender, 2000);
+        await insertSourcePromise();
+
+        const create = (transaction: string, params: Record<string, unknown>, controllers = [controller]) =>
+            fixture.opsHelper.processOp(
+                'create_promise',
+                controller,
+                { type: 'delegation_offer', controllers, params: { token: TOKENS.SPSP, qty: 100, lender, price: 1, source_promise_id, ...params } },
+                { block_num: activation(), transaction },
+            );
+
+        await create('source-too-large', { qty: 1000 });
+        await create('source-wrong-token', { token: TOKENS.SPS });
+        await create('source-controller-substitution', {}, [other_account]);
+
+        for (const id of ['source-too-large', 'source-wrong-token', 'source-controller-substitution']) {
+            expect(await fixture.testHelper.getPromise('delegation_offer', id)).toBeNull();
+        }
+    });
+
+    test.dbOnly('requires valid Hive accounts for offer controllers and rental borrowers', async () => {
+        await fixture.testHelper.setStaked(lender, 1000);
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            lender,
+            { type: 'delegation_offer', controllers: ['unknown-controller'], params: { token: TOKENS.SPSP, qty: 500, lender, price: 1 } },
+            { block_num: activation(), transaction: 'unknown-controller' },
+        );
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            lender,
+            { type: 'delegation_offer', controllers: ['nul\0controller'], params: { token: TOKENS.SPSP, qty: 500, lender, price: 1 } },
+            { block_num: activation(), transaction: 'nul-controller' },
+        );
+        expect(await fixture.testHelper.getPromise('delegation_offer', 'unknown-controller')).toBeNull();
+        expect(await fixture.testHelper.getPromise('delegation_offer', 'nul-controller')).toBeNull();
+
+        const id = 'valid-offer';
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            lender,
+            { type: 'delegation_offer', controllers: [controller], params: { token: TOKENS.SPSP, qty: 500, lender, price: 1 } },
+            { block_num: activation() - 1, transaction: id },
+        );
+        await fixture.opsHelper.processOp(
+            'fulfill_promise',
+            controller,
+            { id, type: 'delegation_offer', metadata: { borrower: 'unknown-borrower', qty: 500, rental_id: 'unknown-borrower-rental', expiration_blocks: 100 } },
+            { block_num: activation(), transaction: 'unknown-borrower-fill' },
+        );
+
+        expect(await fixture.testHelper.getRentalDelegation('unknown-borrower-rental')).toBeNull();
+        expect(await fixture.testHelper.getPromise('delegation_offer', id)).toMatchObject({ status: 'open' });
+    });
+
+    test.dbOnly('caps rental duration at 90 days for legacy open offers', async () => {
+        const maxDuration = 2_592_000;
+        const id = 'legacy-rental-offer';
+        await fixture.testHelper.setStaked(lender, 1000);
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            lender,
+            { type: 'delegation_offer', controllers: [controller], params: { token: TOKENS.SPSP, qty: 500, lender, price: 1 } },
+            { block_num: activation() - 1, transaction: id },
+        );
+
+        await fixture.opsHelper.processOp(
+            'fulfill_promise',
+            controller,
+            { id, type: 'delegation_offer', metadata: { borrower, qty: 500, rental_id: 'over-cap-rental', expiration_blocks: maxDuration + 1 } },
+            { block_num: activation(), transaction: 'over-cap-fill' },
+        );
+        expect(await fixture.testHelper.getRentalDelegation('over-cap-rental')).toBeNull();
+        expect(await fixture.testHelper.getPromise('delegation_offer', id)).toMatchObject({ status: 'open' });
+
+        await fixture.opsHelper.processOp(
+            'fulfill_promise',
+            controller,
+            { id, type: 'delegation_offer', metadata: { borrower, qty: 500, rental_id: 'at-cap-rental', expiration_blocks: maxDuration } },
+            { block_num: activation(), transaction: 'at-cap-fill' },
+        );
+        expect(await fixture.testHelper.getRentalDelegation('at-cap-rental')).toMatchObject({ expiration_blocks: maxDuration });
+    });
+});
+
 // ─── BEFORE TRANSITION: CANNOT CREATE ─────────────────────────────────────────
 
 describe('Before controller_creation_block transition', () => {

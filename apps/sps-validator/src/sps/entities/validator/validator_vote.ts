@@ -27,4 +27,8 @@ export class SpsValidatorVoteRepository extends ValidatorVoteRepository {
     protected validatorEntryVersion(block_num: number): ValidatorEntryVersion {
         return this.transitionManager.isTransitioned('adjust_token_distribution_strategy', block_num) ? 'v2' : 'v1';
     }
+
+    protected override resetZeroVoteTotals(block_num: number): boolean {
+        return this.transitionManager.isTransitioned('validator_input_safety', block_num);
+    }
 }

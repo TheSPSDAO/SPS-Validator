@@ -2,8 +2,10 @@ import { emoji_payload, garbage_payload } from '../../../__tests__/db-helpers';
 import { Fixture } from '../../../__tests__/action-fixture';
 import { container } from '../../../__tests__/test-composition-root';
 import { ConfigEntity } from '@steem-monsters/splinterlands-validator';
+import { TransitionCfg } from '../../features/transition';
 
 const fixture = container.resolve(Fixture);
+let transitionPoints: TransitionCfg;
 
 beforeAll(async () => {
     await fixture.init();
@@ -21,6 +23,7 @@ beforeEach(async () => {
         value: '2',
     });
     await fixture.loader.load();
+    transitionPoints = container.resolve(TransitionCfg);
 });
 
 afterAll(async () => {
@@ -73,6 +76,19 @@ test.dbOnly('Remove vote for validator', async () => {
     ).resolves.toBeUndefined();
     votes = await fixture.testHelper.votesForValidator('steemmonsters');
     expect(votes!.length).toBe(0);
+});
+
+test.dbOnly('last vote removal resets total_votes at the input safety transition', async () => {
+    const activation = transitionPoints.transition_points.validator_input_safety;
+    await fixture.testHelper.insertDummyValidator('steemmonsters', true, 10);
+    await fixture.testHelper.insertDummyVote('steemmonsters2', 'steemmonsters', 10);
+
+    await fixture.opsHelper.processOp('unapprove_validator', 'steemmonsters2', { account_name: 'steemmonsters' }, { block_num: activation - 1, transaction: 'legacy-unapprove' });
+    expect((await fixture.testHelper.validator('steemmonsters'))?.total_votes).toBe(10);
+
+    await fixture.testHelper.insertDummyVote('steemmonsters2', 'steemmonsters', 10);
+    await fixture.opsHelper.processOp('unapprove_validator', 'steemmonsters2', { account_name: 'steemmonsters' }, { block_num: activation, transaction: 'fork-unapprove' });
+    expect((await fixture.testHelper.validator('steemmonsters'))?.total_votes).toBe(0);
 });
 
 test.dbOnly('Unapprove validator with posting auth', async () => {

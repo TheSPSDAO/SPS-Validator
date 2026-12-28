@@ -485,6 +485,13 @@ const transition_cancel_delegation_promises = new Schema.Schema(
     }),
 );
 
+const transition_recalculate_validator_votes = new Schema.Schema(
+    'transition_recalculate_validator_votes',
+    object({
+        block_num: number().integer().positive().required(),
+    }),
+);
+
 export {
     token_award,
     token_transfer,
@@ -536,4 +543,5 @@ export {
     transition_balance_token_staking_spsp,
     transition_adjust_token_distribution_strategy,
     transition_cancel_delegation_promises,
+    transition_recalculate_validator_votes,
 };

@@ -124,7 +124,10 @@ export class TokenTransferMultiAction extends Action<typeof token_transfer_multi
             const event_log = await this.balanceRepository.updateBalance(this, this.op.account, transfer.to, transfer.token, transfer.amount, transfer.type, trx);
             event_logs.push(...event_log);
             if (transfer.key && this.transitionManager.isTransitioned('adjust_token_distribution_strategy', this.op.block_num)) {
-                event_log.push(await this.balanceRepository.insertTokenTransferKey(this.op.account, transfer.key, this, trx));
+                const keyEvent = await this.balanceRepository.insertTokenTransferKey(this.op.account, transfer.key, this, trx);
+                if (this.transitionManager.isTransitioned('validator_input_safety', this.op.block_num)) {
+                    event_logs.push(keyEvent);
+                }
             }
         }
 
