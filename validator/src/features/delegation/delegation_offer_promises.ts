@@ -19,6 +19,7 @@ import { object, number, string } from 'yup';
 import { token, qty, hiveAccount, fitsDatabaseString } from '../../actions/schema';
 import { RentalDelegationRepository } from '../../entities/rental/rental_delegation';
 import { PromiseRepository } from '../../entities/promises/promise';
+import { HiveAccountRepository } from '../../entities/account/hive_account';
 import { ReadOnlyWatcher } from '../../config';
 
 export type DelegationRentalConfig = {
@@ -38,6 +39,7 @@ export type DelegationOfferPromiseHandlerOpts = {
     delegation_promise_account: string;
     useStrictRentalMetadata?: (blockNum: number) => boolean;
     disableBatchFills?: (blockNum: number) => boolean;
+    useInputSafety?: (blockNum: number) => boolean;
     /**
      * Default qty_divisor if config watch is not provided or doesn't have a value.
      */
@@ -70,6 +72,7 @@ const delegation_offer_params_schema = object({
 export type DelegationOfferParams = typeof delegation_offer_params_schema['__outputType'];
 
 const MAX_RENTAL_BLOCK = 2_147_483_647;
+const MAX_RENTAL_DURATION_BLOCKS = 2_592_000;
 
 /**
  * Metadata passed when a delegation offer is fulfilled (a borrower rents the SPS).
@@ -130,6 +133,7 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
         private readonly delegationManager: DelegationManager,
         private readonly rentalDelegationRepository: RentalDelegationRepository,
         private readonly promiseRepository: PromiseRepository,
+        private readonly hiveAccountRepository: HiveAccountRepository,
         private readonly configWatch?: DelegationRentalWatch,
     ) {
         super();
@@ -167,6 +171,7 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
         }
 
         const params = request.params as DelegationOfferParams;
+        const inputSafety = this.opts.useInputSafety?.(action.op.block_num) ?? false;
 
         // Validate qty is divisible by the configured divisor
         const qtyDivisor = this.qtyDivisor;
@@ -205,6 +210,26 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
             const sourceParams = sourcePromise.params as DelegationOfferParams;
             if (sourceParams.lender !== params.lender) {
                 return Result.Err(new ValidationError('Source promise lender does not match the lender in the new promise.', action, ErrorType.NoAuthority));
+            }
+            if (inputSafety) {
+                if (sourcePromise.status !== 'open') {
+                    return Result.Err(new ValidationError('Source promise must be open.', action, ErrorType.InvalidPromiseStatus));
+                }
+                if (sourceParams.token !== params.token || params.qty > sourceParams.qty) {
+                    return Result.Err(new ValidationError('Delegation offer must use the source token and not exceed its quantity.', action, ErrorType.InvalidPromiseParams));
+                }
+                if (!request.controllers.every((controller) => sourcePromise.controllers.includes(controller))) {
+                    return Result.Err(new ValidationError('New promise controllers must be controllers on the source promise.', action, ErrorType.NotPromiseController));
+                }
+            }
+        }
+
+        if (inputSafety) {
+            if (!request.controllers.every((controller) => fitsDatabaseString(controller))) {
+                return Result.Err(new ValidationError('Promise controllers must not contain NUL characters or invalid Unicode.', action, ErrorType.InvalidDatabaseString));
+            }
+            if (!(await this.hiveAccountRepository.onlyHiveAccounts(request.controllers, trx))) {
+                return Result.Err(new ValidationError('Promise controllers must be valid Hive accounts.', action, ErrorType.AccountNotKnown));
             }
         }
 
@@ -281,6 +306,10 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
         const metadata = request.metadata as DelegationOfferFulfillMetadata;
         const qtyRemaining = params.qty_remaining ?? params.qty;
 
+        if (this.opts.useInputSafety?.(action.op.block_num) && metadata.expiration_blocks !== undefined && metadata.expiration_blocks > MAX_RENTAL_DURATION_BLOCKS) {
+            return Result.Err(new ValidationError(`Rental duration cannot exceed ${MAX_RENTAL_DURATION_BLOCKS} blocks.`, action, ErrorType.InvalidPromiseParams));
+        }
+
         if (strict && metadata.expiration_blocks > MAX_RENTAL_BLOCK - action.op.block_num) {
             return Result.Err(new ValidationError('Rental expiration block exceeds the maximum supported block number.', action, ErrorType.InvalidPromiseParams));
         }
@@ -313,6 +342,11 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
         // Without this the lookup below would halt the node.
         if (!fitsDatabaseString(metadata.rental_id)) {
             return Result.Err(new ValidationError('rental_id must not contain NUL characters.', action, ErrorType.InvalidDatabaseString));
+        }
+
+        if (this.opts.useInputSafety?.(action.op.block_num)) {
+            const borrowerResult = await this.delegationManager.validateDelegationPromise({ to: metadata.borrower, qty: metadata.qty, token: params.token }, action, trx);
+            if (Result.isErr(borrowerResult)) return borrowerResult;
         }
 
         // Check that the rental_id doesn't already exist

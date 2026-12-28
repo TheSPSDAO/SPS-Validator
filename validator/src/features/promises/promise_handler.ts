@@ -31,6 +31,7 @@ export class PromiseHandlerRoute extends Route<void, PromiseHandler> {
 export type HandlerCreatePromiseRequest = {
     type: string;
     id: string | undefined | null;
+    controllers: string[];
     params: unknown;
     /**
      * The fulfill timeout seconds requested for this promise, if any.

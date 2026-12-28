@@ -20,7 +20,7 @@ export const TransitionPointDescriptions = {
     validator_security_fixes:
         'Activates strict rental fulfillment metadata, batch promise cancellation, bytewise validator ranking for vote ties, and transaction, unstaking, and price-feed submission safeguards.',
     validator_input_safety:
-        'Requires HTTP(S) validator URLs, limits API URL length, rejects NUL characters in transfer memos, disables delegation offer batch fills, and activates the validator selection fallback.',
+        'Requires HTTP(S) validator URLs, limits API URL length, rejects NUL characters in transfer memos, disables delegation offer batch fills, records transfer-key events, activates the validator selection fallback, and repairs validator vote totals and rental safeguards.',
 } as const;
 
 export type TransitionPoints = {
@@ -176,6 +176,23 @@ export class TransitionManager implements VirtualPayloadSource {
                         id: this.cfg.custom_json_id,
                         json: {
                             action: 'transition_cancel_delegation_promises',
+                            params: {
+                                block_num: block.block_num,
+                            },
+                        },
+                    },
+                ],
+            ]);
+        } else if (this.isTransitionPoint('validator_input_safety', block.block_num)) {
+            return Promise.resolve([
+                [
+                    'custom_json',
+                    {
+                        required_auths: [this.transitionAccount],
+                        required_posting_auths: [],
+                        id: this.cfg.custom_json_id,
+                        json: {
+                            action: 'transition_recalculate_validator_votes',
                             params: {
                                 block_num: block.block_num,
                             },

@@ -5,6 +5,7 @@ import { PromiseEntity } from '../../db/tables';
 import { ActionError, ErrorType, ValidationError } from '../../entities/errors';
 import { OperationData } from '../../entities/operation';
 import { DelegationOfferPromiseHandler } from './delegation_offer_promises';
+import { HiveAccountRepository } from '../../entities/account/hive_account';
 
 function setup() {
     const handler = new DelegationOfferPromiseHandler(
@@ -12,6 +13,7 @@ function setup() {
         mock(),
         mock(),
         mock(),
+        mock<HiveAccountRepository>(),
     );
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const validateFill = jest.spyOn(handler as any, 'validateFill').mockResolvedValue(Result.OkVoid());
