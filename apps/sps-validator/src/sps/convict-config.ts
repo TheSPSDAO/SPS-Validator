@@ -608,7 +608,7 @@ const schema = {
         validator_input_safety: {
             doc: 'Coordinated activation block for validator input safety',
             format: 'nat',
-            default: 113328132,
+            default: 113388474,
             env: 'VALIDATOR_INPUT_SAFETY_TRANSITION_POINT',
         },
     },
