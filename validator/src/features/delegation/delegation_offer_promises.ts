@@ -212,8 +212,9 @@ export class DelegationOfferPromiseHandler extends PromiseHandler {
                 return Result.Err(new ValidationError('Source promise lender does not match the lender in the new promise.', action, ErrorType.NoAuthority));
             }
             if (inputSafety) {
-                if (sourcePromise.status !== 'open') {
-                    return Result.Err(new ValidationError('Source promise must be open.', action, ErrorType.InvalidPromiseStatus));
+                // Re-listing normally comes from a completed offer whose rentals have expired; only a lender cancellation revokes it.
+                if (sourcePromise.status === 'cancelled') {
+                    return Result.Err(new ValidationError('Source promise has been cancelled.', action, ErrorType.InvalidPromiseStatus));
                 }
                 if (sourceParams.token !== params.token || params.qty > sourceParams.qty) {
                     return Result.Err(new ValidationError('Delegation offer must use the source token and not exceed its quantity.', action, ErrorType.InvalidPromiseParams));
