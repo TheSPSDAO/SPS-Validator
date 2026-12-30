@@ -40,7 +40,7 @@ afterAll(async () => {
 describe('validator_input_safety rental safeguards', () => {
     const activation = () => transitionPoints.transition_points.validator_input_safety;
 
-    const insertSourcePromise = async (status: 'open' | 'cancelled' = 'open') => {
+    const insertSourcePromise = async (status: 'open' | 'completed' | 'cancelled' = 'open') => {
         await fixture.testHelper.insertPromise({
             type: 'delegation_offer',
             ext_id: source_promise_id,
@@ -74,7 +74,25 @@ describe('validator_input_safety rental safeguards', () => {
         expect(await fixture.testHelper.getPromise('delegation_offer', 'cancelled-source-child')).toBeNull();
     });
 
-    test.dbOnly('limits controller-created offers to the open source offer', async () => {
+    test.dbOnly('allows controller re-listing from a completed source promise after the transition', async () => {
+        await fixture.testHelper.setStaked(lender, 1000);
+        await insertSourcePromise('completed');
+
+        await fixture.opsHelper.processOp(
+            'create_promise',
+            controller,
+            {
+                type: 'delegation_offer',
+                controllers: [controller],
+                params: { token: TOKENS.SPSP, qty: 500, lender, price: 1, source_promise_id },
+            },
+            { block_num: activation(), transaction: 'completed-source-child' },
+        );
+
+        expect(await fixture.testHelper.getPromise('delegation_offer', 'completed-source-child')).toMatchObject({ status: 'open' });
+    });
+
+    test.dbOnly('limits controller-created offers to the source offer', async () => {
         await fixture.testHelper.setStaked(lender, 2000);
         await insertSourcePromise();
 
